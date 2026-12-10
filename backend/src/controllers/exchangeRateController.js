@@ -57,7 +57,14 @@ const getExchangeRate = async (req, res) => {
   }
 };
 
+// Test hook: clears the in-memory rate so each test starts from a clean state.
+const _resetCache = () => {
+  cachedRate = null;
+  lastFetchDate = null;
+};
+
 module.exports = {
   getExchangeRate,
-  fetchRateFromNBU
+  fetchRateFromNBU,
+  _resetCache
 };
