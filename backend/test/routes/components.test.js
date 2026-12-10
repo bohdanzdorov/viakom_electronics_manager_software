@@ -51,6 +51,37 @@ describe('POST /api/components/parse-text', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  it('400 when text is not a string, or there is no JSON body', async () => {
+    const res = await request(app).post('/api/components/parse-text').send({ text: 42 }).expect(400);
+    expect(res.body.message).toBe('No text provided');
+    await request(app).post('/api/components/parse-text').expect(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('400 for text over 20,000 characters, without calling the LLM', async () => {
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'x'.repeat(20001) })
+      .expect(400);
+
+    expect(res.body.message).toBe(
+      'The text is too long (20,001 characters, maximum 20,000). Split it into smaller parts.'
+    );
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('accepts text of exactly 20,000 characters', async () => {
+    llmReplies('[]');
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'x'.repeat(20000) })
+      .expect(400);
+
+    // Reached the LLM (which found nothing), so the length was accepted.
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(res.body.message).toMatch(/Could not extract/);
+  });
+
   it('400 when the LLM finds no components', async () => {
     llmReplies('[]');
 
@@ -62,7 +93,7 @@ describe('POST /api/components/parse-text', () => {
     expect(res.body.message).toMatch(/Could not extract any components/);
   });
 
-  it('500 when the LLM reply is not JSON', async () => {
+  it('500 when the LLM reply is not JSON, without internal error details', async () => {
     llmReplies('Sorry, I cannot help with that.');
 
     const res = await request(app)
@@ -70,7 +101,8 @@ describe('POST /api/components/parse-text', () => {
       .send({ text: 'Резистор 10k - 5 шт' })
       .expect(500);
 
-    expect(res.body.message).toBe('Internal server error processing text');
+    // Only the generic message: the JSON parse error stays in the server log.
+    expect(res.body).toEqual({ message: 'Internal server error processing text' });
   });
 
   it('returns every component with results from all three suppliers', async () => {
@@ -217,16 +249,98 @@ describe('POST /api/components/upload', () => {
     }
   });
 
-  it('500 for a broken file, and the upload is still deleted', async () => {
+  it('500 for a damaged .xlsx (right format, unreadable content), and the upload is still deleted', async () => {
     const before = uploadedFiles();
+    const damaged = Buffer.concat([Buffer.from('PK\x03\x04', 'latin1'), Buffer.from('not really a zip')]);
 
     const res = await request(app)
       .post('/api/components/upload')
-      .attach('file', Buffer.from('this is not a spreadsheet'), 'broken.xlsx')
+      .attach('file', damaged, 'broken.xlsx')
       .expect(500);
 
-    expect(res.body.message).toBe('Internal server error processing file');
+    expect(res.body).toEqual({ message: 'Internal server error processing file' });
     expect(uploadedFiles()).toEqual(before);
+  });
+});
+
+describe('POST /api/components/upload: rejected files', () => {
+  // Any supplier call would mean a rejected file was processed anyway.
+  beforeEach(() => nock.cleanAll());
+
+  const upload = () => request(app).post('/api/components/upload');
+
+  it.each([
+    ['an old Excel .xls file', 'bom.xls'],
+    ['a CSV file', 'bom.csv'],
+    ['a file without an extension', 'bom']
+  ])('400 for %s, and nothing is saved', async (_, filename) => {
+    const before = uploadedFiles();
+
+    const res = await upload().attach('file', Buffer.from('BSS138;5'), filename).expect(400);
+
+    expect(res.body.message).toBe('Only .xlsx and .pdf files are supported');
+    expect(uploadedFiles()).toEqual(before);
+  });
+
+  it('400 when a file named .xlsx is not an Excel file, and it is deleted', async () => {
+    const before = uploadedFiles();
+
+    const res = await upload()
+      .attach('file', Buffer.from('this is not a spreadsheet'), 'bom.xlsx')
+      .expect(400);
+
+    expect(res.body.message).toBe('The file is not a valid Excel (.xlsx) file');
+    expect(uploadedFiles()).toEqual(before);
+  });
+
+  it('400 when a file named .pdf is not a PDF (here: an Excel file), and it is deleted', async () => {
+    const before = uploadedFiles();
+
+    const res = await upload()
+      .attach('file', await xlsxBuffer([['BSS138', 5]]), 'spec.pdf')
+      .expect(400);
+
+    expect(res.body.message).toBe('The file is not a valid PDF file');
+    expect(uploadedFiles()).toEqual(before);
+  });
+
+  it('accepts upper-case extensions and checks the content, not the name', async () => {
+    // A real PDF named .PDF reaches the parser (and is then searched).
+    nock('https://api.mouser.com').post('/api/v1/search/keyword').query(true).times(14)
+      .reply(200, { SearchResults: { Parts: [] } });
+    nock('https://api.tme.eu').post('/Products/Search.json').times(14)
+      .reply(200, { Data: { ProductList: [] } });
+    _resetTokenCache();
+    digikeyToken();
+    nock('https://api.digikey.com').post('/products/v4/search/keyword').times(14)
+      .reply(200, { ExactMatches: [], Products: [] });
+
+    const res = await upload().attach('file', SPEC_PDF, 'SPEC.PDF').expect(200);
+    expect(res.body.count).toBe(14);
+  });
+
+  it('413 for a file over 20 MB, and nothing is left behind', async () => {
+    const before = uploadedFiles();
+    const tooLarge = Buffer.alloc(20 * 1024 * 1024 + 1);
+    tooLarge.write('PK\x03\x04', 'latin1');
+
+    const res = await upload().attach('file', tooLarge, 'huge.xlsx').expect(413);
+
+    expect(res.body.message).toBe('The file is too large (maximum 20 MB)');
+    expect(uploadedFiles()).toEqual(before);
+  });
+
+  it('400 for two files, or a file in another field', async () => {
+    const file = await xlsxBuffer([['BSS138', 5]]);
+
+    const two = await upload()
+      .attach('file', file, 'a.xlsx')
+      .attach('file', file, 'b.xlsx')
+      .expect(400);
+    expect(two.body.message).toBe('Upload a single .xlsx or .pdf file in the "file" field');
+
+    const otherField = await upload().attach('document', file, 'a.xlsx').expect(400);
+    expect(otherField.body.message).toBe('Upload a single .xlsx or .pdf file in the "file" field');
   });
 });
 

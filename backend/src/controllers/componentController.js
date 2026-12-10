@@ -38,6 +38,10 @@ const mergeSupplierResults = (components, mouserResults, tmeResults, digikeyResu
         digikey: pickResult(digikeyResults, index, comp.name, 'digikey')
     }));
 
+// Pasted text is sent to the LLM (paid per token), so it has a size limit.
+// 20,000 characters is far more than any real component list.
+const MAX_TEXT_LENGTH = 20000;
+
 const deleteUploadedFile = (filePath) => {
     try {
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -54,15 +58,8 @@ const uploadAndSearch = async (req, res) => {
     const filePath = req.file.path;
 
     try {
-        const fileExt = req.file.originalname.split('.').pop().toLowerCase();
-        const mimeType = req.file.mimetype;
-
-        let components = [];
-        if (fileExt === 'pdf' || mimeType === 'application/pdf') {
-            components = await parsePdf(filePath);
-        } else {
-            components = await parseExcel(filePath);
-        }
+        // kind is set by the upload middleware after checking the file's content.
+        const components = req.file.kind === 'pdf' ? await parsePdf(filePath) : await parseExcel(filePath);
 
         if (components.length === 0) {
             return res.status(400).json({
@@ -88,7 +85,8 @@ const uploadAndSearch = async (req, res) => {
         });
     } catch (error) {
         console.error('Error in uploadAndSearch:', error);
-        res.status(500).json({ message: 'Internal server error processing file', error: error.message });
+        // Details stay in the server log; the response never includes internal error text.
+        res.status(500).json({ message: 'Internal server error processing file' });
     } finally {
         // The data is in memory by now; never leave uploads behind, whatever happened.
         deleteUploadedFile(filePath);
@@ -97,9 +95,14 @@ const uploadAndSearch = async (req, res) => {
 
 const parseTextAndSearch = async (req, res) => {
     try {
-        const { text } = req.body;
-        if (!text || text.trim() === '') {
+        const text = req.body?.text;
+        if (typeof text !== 'string' || text.trim() === '') {
             return res.status(400).json({ message: 'No text provided' });
+        }
+        if (text.length > MAX_TEXT_LENGTH) {
+            return res.status(400).json({
+                message: `The text is too long (${text.length.toLocaleString('en-US')} characters, maximum ${MAX_TEXT_LENGTH.toLocaleString('en-US')}). Split it into smaller parts.`
+            });
         }
 
         // 1. Extract components from text using LLM
@@ -135,7 +138,7 @@ const parseTextAndSearch = async (req, res) => {
         });
     } catch (error) {
         console.error('Error in parseTextAndSearch:', error);
-        res.status(500).json({ message: 'Internal server error processing text', error: error.message });
+        res.status(500).json({ message: 'Internal server error processing text' });
     }
 };
 

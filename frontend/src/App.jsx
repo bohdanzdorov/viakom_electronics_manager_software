@@ -17,6 +17,7 @@ function App() {
   const [results, setResults] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [coeffError, setCoeffError] = useState(null);
   const [coefficients, setCoefficients] = useState({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
   const [exchangeRate, setExchangeRate] = useState(null);
 
@@ -30,12 +31,17 @@ function App() {
       .catch((err) => console.error("Failed to fetch exchange rate:", err));
   }, []);
 
+  // Prices only use coefficients the server accepted. If saving fails, the inputs
+  // go back to the saved values (a new object makes ControlBar reset them).
   const handleCoefficientsChange = async (newCoeffs) => {
-    setCoefficients(newCoeffs);
+    setCoeffError(null);
     try {
       await saveCoefficients(newCoeffs);
+      setCoefficients(newCoeffs);
     } catch (err) {
       console.error("Failed to save coefficients:", err);
+      setCoefficients((saved) => ({ ...saved }));
+      setCoeffError(`Coefficients not saved: ${err.message}`);
     }
   };
 
@@ -113,6 +119,7 @@ function App() {
           onExportExcel={handleExportExcel}
         />
 
+        {coeffError && <div className="error-message">{coeffError}</div>}
         {error && <div className="error-message">{error}</div>}
 
         {/* Results Section */}
