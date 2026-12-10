@@ -1,4 +1,5 @@
 const PDFParser = require('pdf2json');
+const { parseQuantities } = require('../utils/quantity');
 
 const parsePdf = (filePath) => {
     return new Promise((resolve, reject) => {
@@ -10,22 +11,18 @@ const parsePdf = (filePath) => {
         });
 
         pdfParser.on("pdfParser_dataReady", pdfData => {
-            const components = [];
+            // Rows with a name and something numeric in the quantity column. Their
+            // quantities are read together at the end, like one Excel column.
+            const rows = [];
             
             pdfData.Pages.forEach(page => {
                 const rowMap = {};
                 
                 page.Texts.forEach(t => {
-                    let text = t.R[0].T;
-                    try {
-                        text = decodeURIComponent(text);
-                    } catch (e) {
-                        try {
-                            text = decodeURI(text);
-                        } catch (err) {
-                            console.error("Failed to decode text:", text, "Error:", err.message);
-                        }
-                    }
+                    // pdf2json v4 returns already-decoded text. Decoding it again threw
+                    // "URI malformed" (and logged an error) for every text containing "%",
+                    // e.g. "0805 1%", and could corrupt names that contain "%20"-like sequences.
+                    const text = t.R[0].T;
                     const y = Math.round(t.y * 2) / 2; // Group items with similar Y
                     
                     if (!rowMap[y]) rowMap[y] = [];
@@ -69,7 +66,7 @@ const parsePdf = (filePath) => {
                     // Process data rows
                     if (nameColIndex !== -1 && qtyColIndex !== -1 && boundaries.length > 0) {
                         let name = "";
-                        let quantity = null;
+                        const qtyPieces = [];
                         
                         items.forEach(item => {
                             const text = item.text.trim();
@@ -80,24 +77,38 @@ const parsePdf = (filePath) => {
                             if (colIndex === nameColIndex) {
                                 name += (name ? " " : "") + text;
                             } else if (colIndex === qtyColIndex) {
-                                const qtyMatch = text.match(/^(\d+)/);
-                                if (qtyMatch) {
-                                    quantity = parseInt(qtyMatch[1], 10);
-                                }
+                                // Pieces without digits ("шт") are ignored. A quantity drawn as
+                                // several pieces ("1" "000") is kept apart with " | " so it is
+                                // flagged as unclear instead of being read as one number.
+                                if (/\d/.test(text)) qtyPieces.push(text);
                             }
                         });
                         
                         name = name.trim();
-                        if (name && quantity !== null && quantity > 0) {
-                            // Filter out labels indicating "do not install" ("не встановлювати" / \u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438)
-                            if (!name.toLowerCase().includes('\u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438')) {
-                                components.push({ name, quantity });
-                            }
+                        // Rows without a quantity are section titles, continuation lines or
+                        // the title block. Filter out labels indicating "do not install"
+                        // ("не встановлювати" / \u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438)
+                        const doNotInstall = name.toLowerCase().includes('\u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438');
+                        if (name && qtyPieces.length > 0 && !doNotInstall) {
+                            rows.push({ name, qtyText: qtyPieces.join(' | ') });
                         }
                     }
                 });
             });
             
+            const quantities = parseQuantities(rows.map((r) => r.qtyText));
+            const components = [];
+            rows.forEach(({ name }, index) => {
+                const { quantity, warning } = quantities[index];
+                if (quantity === 0) return;
+                components.push(warning ? { name, quantity, warnings: [warning] } : { name, quantity });
+            });
+
+            const warnings = components.filter((c) => c.warnings).map((c) => `${c.name}: ${c.warnings[0]}`);
+            if (warnings.length > 0) {
+                console.warn(`PDF import warnings:\n  ${warnings.join('\n  ')}`);
+            }
+
             resolve(components);
         });
 

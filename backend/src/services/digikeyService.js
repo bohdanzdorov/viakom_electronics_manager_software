@@ -81,8 +81,12 @@ const searchDigikey = async (components) => {
                 }
             );
 
-            const products = response.data?.ExactMatches || response.data?.Products || [];
-            
+            // Only exact part-number matches are used. DigiKey v4 always sends ExactMatches
+            // (as [] when nothing matches exactly); its keyword results (Products) can be a
+            // different part, so they are deliberately not shown until the UI can mark them
+            // as uncertain (confidence lights, docs/IMPROVEMENTS.md §4).
+            const products = response.data?.ExactMatches || [];
+
             if (products.length > 0) {
                 const part = products[0];
                 let price = 'N/A';
@@ -110,7 +114,7 @@ const searchDigikey = async (components) => {
                         inStock: part.QuantityAvailable ? part.QuantityAvailable.toString() : '0',
                         price: price,
                         url: part.ProductUrl || 'N/A',
-                        manufacturer: part.Manufacturer?.Name || 'N/A' 
+                        manufacturer: part.Manufacturer?.Name || 'N/A'
                     }
                 });
             } else {
