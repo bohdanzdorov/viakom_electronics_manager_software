@@ -45,15 +45,15 @@ const ControlBar = ({
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <span>Mouser:</span>
-            <input type="number" step="0.1" value={localCoeffs.mouser} onChange={(e) => handleCoeffChange(e, 'mouser')} style={{ width: '60px', padding: '0.25rem' }} />
+            <input type="number" step="0.1" min="1" max="10" value={localCoeffs.mouser} onChange={(e) => handleCoeffChange(e, 'mouser')} style={{ width: '60px', padding: '0.25rem' }} />
           </label>
           <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <span>TME:</span>
-            <input type="number" step="0.1" value={localCoeffs.tme} onChange={(e) => handleCoeffChange(e, 'tme')} style={{ width: '60px', padding: '0.25rem' }} />
+            <input type="number" step="0.1" min="1" max="10" value={localCoeffs.tme} onChange={(e) => handleCoeffChange(e, 'tme')} style={{ width: '60px', padding: '0.25rem' }} />
           </label>
           <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <span>DigiKey:</span>
-            <input type="number" step="0.1" value={localCoeffs.digikey} onChange={(e) => handleCoeffChange(e, 'digikey')} style={{ width: '60px', padding: '0.25rem' }} />
+            <input type="number" step="0.1" min="1" max="10" value={localCoeffs.digikey} onChange={(e) => handleCoeffChange(e, 'digikey')} style={{ width: '60px', padding: '0.25rem' }} />
           </label>
           <button className="btn btn-outline" onClick={handleSaveCoeffs} style={{ padding: '0.3rem 0.8rem', fontSize: '0.8rem' }}>Save Rates</button>
         </div>
@@ -64,7 +64,7 @@ const ControlBar = ({
         <label className="file-input-wrapper">
           <input 
             type="file" 
-            accept=".xlsx, .xls, .pdf" 
+            accept=".xlsx, .pdf" 
             onChange={onFileChange} 
             className="file-input"
           />

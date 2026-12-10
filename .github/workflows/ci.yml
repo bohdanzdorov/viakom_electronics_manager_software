@@ -26,8 +26,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -39,10 +39,10 @@ jobs:
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: node ../.github/scripts/coverage-summary.js "Backend coverage" coverage/coverage-summary.json
-      # Report-only for now: known vulnerabilities are fixed in the security pass,
-      # after which this becomes a blocking step.
-      - name: Dependency audit (report only)
-        run: npm audit --omit=dev --audit-level=high || echo "::warning title=Backend npm audit::High or critical vulnerabilities in production dependencies. See this step's log."
+      # Fails on high or critical vulnerabilities in production dependencies.
+      # (exceljs has moderate ones in its unused write code; see "overrides" in package.json.)
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high
 
   frontend:
     runs-on: ubuntu-latest
@@ -51,8 +51,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -65,15 +65,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: node ../.github/scripts/coverage-summary.js "Frontend coverage" coverage/coverage-summary.json
       - run: npm run build
-      - name: Dependency audit (report only)
-        run: npm audit --omit=dev --audit-level=high || echo "::warning title=Frontend npm audit::High or critical vulnerabilities in production dependencies. See this step's log."
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high
 
   docker-smoke-test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Create dummy backend .env
         run: |

@@ -28,12 +28,18 @@ export const fetchCoefficients = () => getJson('/api/coefficients');
 
 export const fetchExchangeRate = () => getJson('/api/exchange-rate');
 
-export const saveCoefficients = (coefficients) =>
-  fetch(`${API_URL}/api/coefficients`, {
+export const saveCoefficients = async (coefficients) => {
+  const response = await fetch(`${API_URL}/api/coefficients`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(coefficients)
   });
+
+  if (!response.ok) {
+    throw await requestError(response, 'Failed to save coefficients');
+  }
+  return response.json();
+};
 
 export const uploadFile = async (file) => {
   const formData = new FormData();

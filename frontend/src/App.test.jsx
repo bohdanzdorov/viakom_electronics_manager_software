@@ -184,9 +184,10 @@ describe('App', () => {
     expect(request.body.get('file').name).toBe('bom.xlsx');
   });
 
-  it('saves edited coefficients', async () => {
+  it('saves edited coefficients and prices use them', async () => {
     const fetchMock = mockBackend({
-      'POST /api/coefficients': () => jsonResponse({ message: 'ok' })
+      'POST /api/coefficients': () => jsonResponse({ message: 'ok' }),
+      'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT)
     });
     const user = userEvent.setup();
     render(<App />);
@@ -201,5 +202,52 @@ describe('App', () => {
       const call = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/api/coefficients') && opts?.method === 'POST');
       expect(JSON.parse(call[1].body)).toEqual({ mouser: 1.8, tme: 1.3, digikey: 1.5 });
     });
+
+    // Prices use the saved 1.8: $0.50 x 1.8 = $0.90.
+    await user.type(textArea(), 'BSS138 5');
+    await user.click(textSearchButton());
+    const rows = (await screen.findAllByRole('row')).slice(1);
+    expect(within(rows[0]).getByText('$0.9000')).toBeInTheDocument();
+    expect(screen.queryByText(/Coefficients not saved/)).not.toBeInTheDocument();
+  });
+
+  it('shows why a coefficient was rejected and puts the saved value back', async () => {
+    mockBackend({
+      'POST /api/coefficients': () =>
+        jsonResponse({ message: 'The mouser coefficient must be between 1 and 10 (got 0.9)' }, 400),
+      'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT)
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    const mouserInput = screen.getByLabelText(/Mouser/i);
+    await waitFor(() => expect(mouserInput).toHaveValue(1.2));
+
+    await user.clear(mouserInput);
+    await user.type(mouserInput, '0.9');
+    await user.click(screen.getByRole('button', { name: /Save Rates/i }));
+
+    expect(await screen.findByText(
+      'Coefficients not saved: The mouser coefficient must be between 1 and 10 (got 0.9)'
+    )).toBeInTheDocument();
+    await waitFor(() => expect(mouserInput).toHaveValue(1.2));
+
+    // Prices still use the saved 1.2: $0.50 x 1.2 = $0.60.
+    await user.type(textArea(), 'BSS138 5');
+    await user.click(textSearchButton());
+    const rows = (await screen.findAllByRole('row')).slice(1);
+    expect(within(rows[0]).getByText('$0.6000')).toBeInTheDocument();
+  });
+
+  it('reports a coefficient save that fails without an answer', async () => {
+    mockBackend({
+      'POST /api/coefficients': () => Promise.reject(new TypeError('Failed to fetch'))
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText(/TME/i)).toHaveValue(1.3));
+
+    await user.click(screen.getByRole('button', { name: /Save Rates/i }));
+
+    expect(await screen.findByText('Coefficients not saved: Failed to fetch')).toBeInTheDocument();
   });
 });
