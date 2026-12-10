@@ -2,6 +2,13 @@ import { useState, useEffect } from 'react';
 import Header from './components/Header/Header';
 import ControlBar from './components/ControlBar/ControlBar';
 import ResultCard from './components/ResultCard/ResultCard';
+import {
+  fetchCoefficients,
+  fetchExchangeRate,
+  saveCoefficients,
+  uploadFile,
+  parseText
+} from './api';
 import './App.css';
 
 function App() {
@@ -14,42 +21,19 @@ function App() {
   const [exchangeRate, setExchangeRate] = useState(null);
 
   useEffect(() => {
-    const fetchCoefficients = async () => {
-      try {
-        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/coefficients`);
-        if (response.ok) {
-          const data = await response.json();
-          setCoefficients(data);
-        }
-      } catch (err) {
-        console.error("Failed to fetch initial coefficients:", err);
-      }
-    };
+    fetchCoefficients()
+      .then(setCoefficients)
+      .catch((err) => console.error("Failed to fetch initial coefficients:", err));
 
-    const fetchExchangeRate = async () => {
-      try {
-        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/exchange-rate`);
-        if (response.ok) {
-          const data = await response.json();
-          setExchangeRate(data);
-        }
-      } catch (err) {
-        console.error("Failed to fetch exchange rate:", err);
-      }
-    };
-
-    fetchCoefficients();
-    fetchExchangeRate();
+    fetchExchangeRate()
+      .then(setExchangeRate)
+      .catch((err) => console.error("Failed to fetch exchange rate:", err));
   }, []);
 
   const handleCoefficientsChange = async (newCoeffs) => {
     setCoefficients(newCoeffs);
     try {
-      await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/coefficients`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newCoeffs)
-      });
+      await saveCoefficients(newCoeffs);
     } catch (err) {
       console.error("Failed to save coefficients:", err);
     }
@@ -72,21 +56,7 @@ function App() {
     setError(null);
 
     try {
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-
-      const uploadUrl = `${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/components/upload`;
-
-      const response = await fetch(uploadUrl, {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to upload and fetch components. Status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await uploadFile(selectedFile);
       setResults(data.components || []);
     } catch (err) {
       console.error("Search error:", err);
@@ -103,21 +73,7 @@ function App() {
     setError(null);
 
     try {
-      const parseUrl = (`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/components/parse-text`);
-
-      const response = await fetch(parseUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ text: inputText }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to parse text and fetch components. Status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await parseText(inputText);
       setResults(data.components || []);
     } catch (err) {
       console.error("Search error:", err);
