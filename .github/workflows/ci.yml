@@ -1,53 +1,70 @@
 name: CI
 
+# Runs on every pull request, and is called by the deploy workflows before they
+# deploy (workflow_call), so nothing reaches AWS unless these checks pass.
+# Pushes to main are covered by the deploy workflows, so there is no separate
+# push trigger here (it would run the same checks two or three times).
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # github.workflow is the caller's name when called from a deploy workflow, so the
+  # PR run and each deploy's run don't cancel each other. Only PR runs are cancelled
+  # by a newer push; runs for main always finish.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
-    env:
-      NODE_ENV: test
-      GROQ_API_KEY: dummy-key-for-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm test --if-present
+      - run: npm run lint
+      # Runs Jest with coverage; fails if coverage drops below the thresholds in jest.config.js.
+      - run: npm run test:ci
+      # Report-only for now: known vulnerabilities are fixed in the security pass,
+      # after which this becomes a blocking step.
+      - name: Dependency audit (report only)
+        run: npm audit --omit=dev --audit-level=high || echo "::warning title=Backend npm audit::High or critical vulnerabilities in production dependencies. See this step's log."
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
-    env:
-      VITE_API_BASE_URL: http://localhost:3000  
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm run lint --if-present
+      - run: npm run lint
+      # Runs Vitest with coverage; fails if coverage drops below the thresholds in vite.config.js.
+      - run: npm run test:ci
       - run: npm run build
+      - name: Dependency audit (report only)
+        run: npm audit --omit=dev --audit-level=high || echo "::warning title=Frontend npm audit::High or critical vulnerabilities in production dependencies. See this step's log."
 
   docker-smoke-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4

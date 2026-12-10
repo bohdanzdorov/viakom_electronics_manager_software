@@ -21,7 +21,12 @@ env:
   SECRET_ARN: arn:aws:secretsmanager:eu-north-1:457286117342:secret:my-backend/prod-iprR9z
 
 jobs:
+  # The full CI (tests, lint, Docker smoke test) must pass before anything is deployed.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

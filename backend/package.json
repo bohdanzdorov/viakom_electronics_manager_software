@@ -11,6 +11,9 @@
     "lint": "eslint .",
     "fixtures": "node test/fixtures/generate-fixtures.js"
   },
+  "engines": {
+    "node": ">=24"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",

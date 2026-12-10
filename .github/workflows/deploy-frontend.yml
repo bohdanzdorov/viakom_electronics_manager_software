@@ -21,7 +21,12 @@ env:
   CLOUDFRONT_DISTRIBUTION_ID: E1LPHRMHU465V6
 
 jobs:
+  # The full CI (tests, lint, Docker smoke test) must pass before anything is deployed.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 

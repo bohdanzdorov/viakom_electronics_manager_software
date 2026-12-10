@@ -11,6 +11,9 @@
     "test": "vitest",
     "test:ci": "vitest run --coverage"
   },
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
     "react": "^19.2.6",
     "react-dom": "^19.2.6"

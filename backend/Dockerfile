@@ -1,4 +1,5 @@
-FROM node:20-alpine
+# Keep in step with .nvmrc (used by CI)
+FROM node:24-alpine
 WORKDIR /app
 
 # Copy package files first so Docker caches the install step

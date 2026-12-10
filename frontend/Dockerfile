@@ -1,4 +1,5 @@
-FROM node:20-alpine AS build
+# Keep in step with .nvmrc (used by CI)
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
