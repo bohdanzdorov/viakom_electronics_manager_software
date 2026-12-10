@@ -36,6 +36,9 @@ jobs:
       - run: npm run lint
       # Runs Jest with coverage; fails if coverage drops below the thresholds in jest.config.js.
       - run: npm run test:ci
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: node ../.github/scripts/coverage-summary.js "Backend coverage" coverage/coverage-summary.json
       # Report-only for now: known vulnerabilities are fixed in the security pass,
       # after which this becomes a blocking step.
       - name: Dependency audit (report only)
@@ -58,6 +61,9 @@ jobs:
       - run: npm run lint
       # Runs Vitest with coverage; fails if coverage drops below the thresholds in vite.config.js.
       - run: npm run test:ci
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: node ../.github/scripts/coverage-summary.js "Frontend coverage" coverage/coverage-summary.json
       - run: npm run build
       - name: Dependency audit (report only)
         run: npm audit --omit=dev --audit-level=high || echo "::warning title=Frontend npm audit::High or critical vulnerabilities in production dependencies. See this step's log."

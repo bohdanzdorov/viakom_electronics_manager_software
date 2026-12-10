@@ -1,0 +1,73 @@
+# Weekly dependency update PRs. Each PR runs the normal CI, so an update that
+# breaks tests, lint or the Docker smoke test shows up red before merging.
+version: 2
+updates:
+  # Backend npm packages. Minor and patch updates come as one grouped PR;
+  # major updates get a PR each, since they can break things.
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(backend)"
+
+  # Frontend npm packages. Minor and patch updates come as one grouped PR;
+  # major updates get a PR each, since they can break things.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(frontend)"
+
+  # Versions of the actions used in .github/workflows (checkout, setup-node, AWS).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
+  # Base images in the Dockerfiles (node:24-alpine; nginx:alpine has no version
+  # tag, so it isn't updated here).
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # Node major versions are chosen on purpose (LTS only) and must change
+      # together with .nvmrc, so they're not proposed automatically.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: "deps(docker)"
+
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # Node major versions are chosen on purpose (LTS only) and must change
+      # together with .nvmrc, so they're not proposed automatically.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: "deps(docker)"
