@@ -1,0 +1,237 @@
+const fs = require('fs');
+const path = require('path');
+const request = require('supertest');
+const nock = require('nock');
+
+const mockCreate = jest.fn();
+jest.mock('groq-sdk', () =>
+  jest.fn().mockImplementation(() => ({
+    chat: { completions: { create: mockCreate } }
+  }))
+);
+
+const app = require('../../src/app');
+const { _resetTokenCache } = require('../../src/services/digikeyService');
+const {
+  allSuppliersFound,
+  mouserFound,
+  mouserNotFound,
+  tmeFound,
+  tmeNotFound,
+  digikeyFound,
+  digikeyPart,
+  digikeyNotFound,
+  digikeyToken
+} = require('../helpers/suppliers');
+const { xlsxBuffer, cleanupTempXlsx } = require('../helpers/excel');
+
+afterAll(() => cleanupTempXlsx());
+
+const UPLOAD_DIR = path.resolve('uploads');
+const SPEC_PDF = path.join(__dirname, '../fixtures/spec-sample.pdf');
+
+const llmReplies = (content) =>
+  mockCreate.mockResolvedValueOnce({ choices: [{ message: { content } }] });
+
+const uploadedFiles = () => (fs.existsSync(UPLOAD_DIR) ? fs.readdirSync(UPLOAD_DIR) : []);
+
+beforeEach(() => {
+  // Drop replies queued by a previous test that failed before using them
+  // (clearMocks only clears recorded calls, not queued once-values).
+  mockCreate.mockReset();
+  _resetTokenCache();
+  digikeyToken();
+});
+
+describe('POST /api/components/parse-text', () => {
+  it('400 when text is missing or blank', async () => {
+    await request(app).post('/api/components/parse-text').send({}).expect(400);
+    const res = await request(app).post('/api/components/parse-text').send({ text: '   ' }).expect(400);
+    expect(res.body.message).toBe('No text provided');
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('400 when the LLM finds no components', async () => {
+    llmReplies('[]');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'hello, how are you?' })
+      .expect(400);
+
+    expect(res.body.message).toMatch(/Could not extract any components/);
+  });
+
+  it('500 when the LLM reply is not JSON', async () => {
+    llmReplies('Sorry, I cannot help with that.');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'Резистор 10k - 5 шт' })
+      .expect(500);
+
+    expect(res.body.message).toBe('Internal server error processing text');
+  });
+
+  it('returns every component with results from all three suppliers', async () => {
+    llmReplies('[{ "name": "5750913-7", "quantity": 3 }, { "name": "TSM102A1", "quantity": 10 }]');
+    allSuppliersFound('5750913-7');
+    allSuppliersFound('TSM102A1');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'ВИЛКА 5750913-7 TE Connectivity - 3шт.\nTSM102A1 - 10' })
+      .expect(200);
+
+    expect(res.body.count).toBe(2);
+    expect(res.body.components.map((c) => [c.name, c.requestedQuantity])).toEqual([
+      ['5750913-7', 3],
+      ['TSM102A1', 10]
+    ]);
+    const [connector, chip] = res.body.components;
+    // qty 3 -> first price break at every supplier
+    expect(connector.mouser).toMatchObject({ inStock: '1234', price: '$0.50' });
+    expect(connector.tme).toMatchObject({ inStock: '500', price: '$0.3' });
+    expect(connector.digikey).toMatchObject({ inStock: '2500', price: 0.45 });
+    // qty 10 -> the 10+ price break at every supplier
+    expect(chip.mouser.price).toBe('$0.40');
+    expect(chip.tme.price).toBe('$0.25');
+    expect(chip.digikey.price).toBe(0.35);
+    expect(nock.pendingMocks()).toEqual([]);
+  });
+
+  it('prices the same part separately when it appears twice with different quantities', async () => {
+    llmReplies('[{ "name": "BSS138", "quantity": 5 }, { "name": "BSS138", "quantity": 50 }]');
+    // Same part, so the suppliers answer the same; only the price break differs.
+    allSuppliersFound('BSS138');
+    allSuppliersFound('BSS138');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5 шт\nBSS138 - 50 шт' })
+      .expect(200);
+
+    const [few, many] = res.body.components;
+    expect([few.requestedQuantity, few.mouser.price, few.tme.price, few.digikey.price])
+      .toEqual([5, '$0.50', '$0.3', 0.45]);
+    expect([many.requestedQuantity, many.mouser.price, many.tme.price, many.digikey.price])
+      .toEqual([50, '$0.40', '$0.25', 0.35]);
+  });
+
+  it('still answers 200 when a part is found nowhere', async () => {
+    llmReplies('[{ "name": "NOPE-123", "quantity": 1 }]');
+    mouserNotFound('NOPE-123');
+    tmeNotFound('NOPE-123');
+    digikeyNotFound('NOPE-123');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'NOPE-123' })
+      .expect(200);
+
+    const [component] = res.body.components;
+    expect(component.mouser.error).toBe('Not found');
+    expect(component.tme.error).toBe('Not found');
+    expect(component.digikey.error).toBe('Not found');
+  });
+});
+
+describe('POST /api/components/upload', () => {
+  it('400 when no file is attached', async () => {
+    const res = await request(app).post('/api/components/upload').expect(400);
+    expect(res.body.message).toBe('No file uploaded');
+  });
+
+  it('searches every row of an Excel file and deletes the upload afterwards', async () => {
+    const before = uploadedFiles();
+    // Different data per part, so results attached to the wrong row would show.
+    mouserFound('BSS138', { availability: '111 In Stock', manufacturer: 'onsemi' });
+    tmeFound('BSS138', { amount: 222, producer: 'ONSEMI' });
+    digikeyFound('BSS138', { exactMatches: [digikeyPart({ quantityAvailable: 333, manufacturer: 'onsemi' })] });
+    mouserFound('AO3401A', { availability: '444 In Stock', manufacturer: 'Alpha & Omega' });
+    tmeFound('AO3401A', { amount: 555, producer: 'ALPHA & OMEGA' });
+    digikeyFound('AO3401A', { exactMatches: [digikeyPart({ quantityAvailable: 666, manufacturer: 'Alpha & Omega' })] });
+
+    const res = await request(app)
+      .post('/api/components/upload')
+      .attach('file', await xlsxBuffer([['BSS138', 5], ['AO3401A', 2]]), 'bom.xlsx')
+      .expect(200);
+
+    const [first, second] = res.body.components;
+    expect([first.name, first.requestedQuantity]).toEqual(['BSS138', 5]);
+    expect([first.mouser.inStock, first.tme.inStock, first.digikey.inStock]).toEqual(['111', '222', '333']);
+    expect([second.name, second.requestedQuantity]).toEqual(['AO3401A', 2]);
+    expect([second.mouser.inStock, second.tme.inStock, second.digikey.inStock]).toEqual(['444', '555', '666']);
+    expect(uploadedFiles()).toEqual(before);
+  });
+
+  it('parses an uploaded PDF specification', async () => {
+    // The fixture has 14 parts; let every supplier answer "not found" for all of them.
+    nock('https://api.mouser.com').post('/api/v1/search/keyword').query(true).times(14)
+      .reply(200, { SearchResults: { Parts: [] } });
+    nock('https://api.tme.eu').post('/Products/Search.json').times(14)
+      .reply(200, { Data: { ProductList: [] } });
+    nock('https://api.digikey.com').post('/products/v4/search/keyword').times(14)
+      .reply(200, { ExactMatches: [], Products: [] });
+
+    const res = await request(app)
+      .post('/api/components/upload')
+      .attach('file', SPEC_PDF)
+      .expect(200);
+
+    expect(res.body.count).toBe(14);
+    // Warnings about unclear quantities reach the API response.
+    expect(res.body.components.find((c) => c.name === 'BAT54S')).toMatchObject({
+      requestedQuantity: 1,
+      warnings: [expect.stringMatching(/more than one number/)]
+    });
+    expect(res.body.components[0]).toMatchObject({ name: '100nF 50V 0603 X7R', requestedQuantity: 4 });
+  });
+
+  it('400 when the file has no components, without calling any supplier, and deletes the upload', async () => {
+    const before = uploadedFiles();
+    // Every supplier endpoint answers if called, so a call would not fail the request;
+    // the scopes below record whether any was made. (Even with an empty list,
+    // searchDigikey fetches an OAuth token, so the token scope catches a missing guard.)
+    nock.cleanAll();
+    const supplierScopes = {
+      digikeyToken: nock('https://api.digikey.com').post('/v1/oauth2/token')
+        .reply(200, { access_token: 'token', expires_in: 600 }),
+      digikey: nock('https://api.digikey.com').post('/products/v4/search/keyword')
+        .reply(200, { ExactMatches: [], Products: [] }),
+      mouser: nock('https://api.mouser.com').post('/api/v1/search/keyword').query(true)
+        .reply(200, { SearchResults: { Parts: [] } }),
+      tme: nock('https://api.tme.eu').post('/Products/Search.json')
+        .reply(200, { Data: { ProductList: [] } })
+    };
+
+    const res = await request(app)
+      .post('/api/components/upload')
+      .attach('file', await xlsxBuffer([[null, 5], ['BSS138', 0]]), 'empty.xlsx')
+      .expect(400);
+
+    expect(res.body.message).toMatch(/No components found in the file/);
+    expect(uploadedFiles()).toEqual(before);
+    for (const [supplier, scope] of Object.entries(supplierScopes)) {
+      expect({ supplier, called: scope.isDone() }).toEqual({ supplier, called: false });
+    }
+  });
+
+  it('500 for a broken file, and the upload is still deleted', async () => {
+    const before = uploadedFiles();
+
+    const res = await request(app)
+      .post('/api/components/upload')
+      .attach('file', Buffer.from('this is not a spreadsheet'), 'broken.xlsx')
+      .expect(500);
+
+    expect(res.body.message).toBe('Internal server error processing file');
+    expect(uploadedFiles()).toEqual(before);
+  });
+});
+
+describe('POST /api/components/export', () => {
+  it('501 until export is implemented', async () => {
+    await request(app).post('/api/components/export').expect(501);
+  });
+});

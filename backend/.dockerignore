@@ -2,3 +2,8 @@ node_modules
 .git
 .env
 npm-debug.log
+test
+coverage
+uploads
+eslint.config.js
+jest.config.js
