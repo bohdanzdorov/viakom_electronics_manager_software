@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { pickPriceForQuantity } = require('../utils/pricing');
 
 const searchMouser = async (components) => {
     const apiKey = process.env.MOUSER_API_KEY;
@@ -30,18 +31,11 @@ const searchMouser = async (components) => {
             if (parts.length > 0) {
                 const part = parts[0];
 
-                let price = 'N/A';
-                if (part.PriceBreaks && part.PriceBreaks.length > 0) {
-                    const requestedQty = component.quantity || 1;
-                    let bestPrice = part.PriceBreaks[0].Price;
-
-                    for (const priceBreak of part.PriceBreaks) {
-                        if (requestedQty >= priceBreak.Quantity) {
-                            bestPrice = priceBreak.Price;
-                        }
-                    }
-                    price = bestPrice;
-                }
+                const bestPrice = pickPriceForQuantity(part.PriceBreaks, component.quantity, {
+                    qtyKey: 'Quantity',
+                    priceKey: 'Price'
+                });
+                const price = bestPrice ?? 'N/A';
 
                 results.push({
                     name: component.name,

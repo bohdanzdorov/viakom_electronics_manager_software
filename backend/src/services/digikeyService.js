@@ -1,5 +1,6 @@
 const axios = require('axios');
 const qs = require('qs');
+const { pickPriceForQuantity } = require('../utils/pricing');
 
 // We cache the token in memory to avoid requesting a new one for every search.
 let cachedToken = null;
@@ -89,15 +90,11 @@ const searchDigikey = async (components) => {
                 // In Digikey v4, pricing is nested inside ProductVariations[0].StandardPricing
                 if (part.ProductVariations && part.ProductVariations.length > 0) {
                     const variation = part.ProductVariations[0];
-                    if (variation.StandardPricing && variation.StandardPricing.length > 0) {
-                        const requestedQty = component.quantity || 1;
-                        let bestPrice = variation.StandardPricing[0].UnitPrice; 
-                        
-                        for (const priceBreak of variation.StandardPricing) {
-                            if (requestedQty >= priceBreak.BreakQuantity) {
-                                bestPrice = priceBreak.UnitPrice;
-                            }
-                        }
+                    const bestPrice = pickPriceForQuantity(variation.StandardPricing, component.quantity, {
+                        qtyKey: 'BreakQuantity',
+                        priceKey: 'UnitPrice'
+                    });
+                    if (bestPrice !== null) {
                         price = bestPrice;
                     } else if (part.UnitPrice) {
                         // Fallback to top-level UnitPrice if Variations pricing is unavailable
@@ -128,4 +125,10 @@ const searchDigikey = async (components) => {
     return results;
 };
 
-module.exports = { searchDigikey };
+// Test hook: clears the cached OAuth token so each test starts from a clean state.
+const _resetTokenCache = () => {
+    cachedToken = null;
+    tokenExpiration = 0;
+};
+
+module.exports = { searchDigikey, _resetTokenCache };

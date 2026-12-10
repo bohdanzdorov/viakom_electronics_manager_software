@@ -1,8 +1,25 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const qs = require('qs');
+const { pickPriceForQuantity } = require('../utils/pricing');
 
 const buildStrictRFC3986 = (str) => encodeURIComponent(str).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+
+/**
+ * Builds the TME API signature: HMAC-SHA1 (base64) over
+ * "POST&<encoded url>&<encoded, alphabetically sorted, encoded params>".
+ */
+const signTmeRequest = (url, params, appSecret) => {
+    // Sort parameters alphabetically by key
+    const keysToSign = Object.keys(params).sort();
+
+    // URL-encode securely for base
+    const encodedParams = keysToSign.map(k => buildStrictRFC3986(k) + '=' + buildStrictRFC3986(params[k])).join('&');
+
+    const signatureBase = 'POST' + '&' + buildStrictRFC3986(url) + '&' + buildStrictRFC3986(encodedParams);
+
+    return crypto.createHmac('sha1', appSecret).update(signatureBase).digest('base64');
+};
 
 const tmeRequest = async (endpoint, params) => {
     const token = process.env.TME_TOKEN;
@@ -13,18 +30,9 @@ const tmeRequest = async (endpoint, params) => {
     }
 
     params.Token = token;
-    
-    // Sort parameters alphabetically by key
-    const keysToSign = Object.keys(params).sort();
-    
-    // URL-encode securely for base
-    const encodedParams = keysToSign.map(k => buildStrictRFC3986(k) + '=' + buildStrictRFC3986(params[k])).join('&');
 
     const url = 'https://api.tme.eu/' + endpoint;
-    const signatureBase = 'POST' + '&' + buildStrictRFC3986(url) + '&' + buildStrictRFC3986(encodedParams);
-
-    const signature = crypto.createHmac('sha1', appSecret).update(signatureBase).digest('base64');
-    params.ApiSignature = signature;
+    params.ApiSignature = signTmeRequest(url, params, appSecret);
 
     const response = await axios.post(
         url,
@@ -75,16 +83,11 @@ const searchTME = async (components) => {
                     const exactStockData = stockList[0];
                     inStock = exactStockData.Amount?.toString() || '0';
                     
-                    if (exactStockData.PriceList && exactStockData.PriceList.length > 0) {
-                        const requestedQty = component.quantity || 1;
-                        let bestPrice = exactStockData.PriceList[0].PriceValue;
-                        
-                        for (const priceBreak of exactStockData.PriceList) {
-                            if (requestedQty >= priceBreak.Amount) {
-                                bestPrice = priceBreak.PriceValue;
-                            }
-                        }
-                        
+                    const bestPrice = pickPriceForQuantity(exactStockData.PriceList, component.quantity, {
+                        qtyKey: 'Amount',
+                        priceKey: 'PriceValue'
+                    });
+                    if (bestPrice !== null) {
                         price = '$' + bestPrice.toString();
                     }
                 }
@@ -110,4 +113,4 @@ const searchTME = async (components) => {
     return results;
 };
 
-module.exports = { searchTME };
+module.exports = { searchTME, signTmeRequest, buildStrictRFC3986 };

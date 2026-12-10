@@ -134,8 +134,8 @@ const extractComponentsFromText = async (userInputText) => {
 
     } catch (error) {
         console.error("LLM Extraction Error:", error);
-        throw new Error("Failed to parse component text using LLM.");
+        throw new Error("Failed to parse component text using LLM.", { cause: error });
     }
 };
 
-module.exports = { extractComponentsFromText };
+module.exports = { extractComponentsFromText, normalizeExtractedComponents };
