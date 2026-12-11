@@ -146,6 +146,98 @@ describe('App', () => {
     expect(await screen.findByText(/No components found in the file/)).toBeInTheDocument();
   });
 
+  describe('a new search replaces the previous results', () => {
+    const OTHER_RESULT = {
+      ...SEARCH_RESULT,
+      components: [{ ...SEARCH_RESULT.components[0], name: 'AO3401A', requestedQuantity: 2 }]
+    };
+
+    /** Runs a successful text search for BSS138 and waits for its card. */
+    const searchTextFirst = async (user) => {
+      await user.type(textArea(), 'BSS138 5');
+      await user.click(textSearchButton());
+      await screen.findByRole('heading', { name: /BSS138 - 5/ });
+    };
+
+    it('removes them when the next file search fails', async () => {
+      mockBackend({
+        'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT),
+        'POST /api/components/upload': () => jsonResponse({
+          message: 'No components found in the file. Check that it has a name column and quantities.'
+        }, 400)
+      });
+      const user = userEvent.setup();
+      const { container } = render(<App />);
+      await searchTextFirst(user);
+
+      await user.upload(container.querySelector('input[type="file"]'), new File(['x'], 'other.xlsx'));
+      await user.click(screen.getByRole('button', { name: /Search File/i }));
+
+      expect(await screen.findByText(/No components found in the file/)).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /BSS138/ })).not.toBeInTheDocument();
+      expect(screen.queryAllByRole('row')).toHaveLength(0);
+      expect(screen.getByText(/No results to display/i)).toBeInTheDocument();
+    });
+
+    it('removes them when the next text search fails', async () => {
+      let calls = 0;
+      mockBackend({
+        'POST /api/components/parse-text': () => {
+          calls += 1;
+          return calls === 1
+            ? jsonResponse(SEARCH_RESULT)
+            : jsonResponse({ message: 'Could not extract any components from the text provided.' }, 400);
+        }
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await searchTextFirst(user);
+
+      await user.clear(textArea());
+      await user.type(textArea(), 'hello');
+      await user.click(textSearchButton());
+
+      expect(await screen.findByText('Could not extract any components from the text provided.')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /BSS138/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/No results to display/i)).toBeInTheDocument();
+    });
+
+    it('shows "Searching..." instead of the old results while the next search runs', async () => {
+      let answerSecondSearch;
+      let calls = 0;
+      mockBackend({
+        'POST /api/components/parse-text': () => {
+          calls += 1;
+          if (calls === 1) return jsonResponse(SEARCH_RESULT);
+          return new Promise((resolve) => {
+            answerSecondSearch = () => resolve(new Response(JSON.stringify(OTHER_RESULT), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            }));
+          });
+        }
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await searchTextFirst(user);
+
+      await user.clear(textArea());
+      await user.type(textArea(), 'AO3401A 2');
+      await user.click(textSearchButton());
+
+      // While waiting: the old card is gone and the empty area says the search is running.
+      expect(await screen.findByText('Searching...')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /BSS138/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/No results to display/i)).not.toBeInTheDocument();
+
+      answerSecondSearch();
+
+      expect(await screen.findByRole('heading', { name: /AO3401A - 2/ })).toBeInTheDocument();
+      expect(screen.queryByText('Searching...')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1);
+    });
+  });
+
   it('does not show the warnings list as a supplier', async () => {
     mockBackend({
       'POST /api/components/parse-text': () => jsonResponse({

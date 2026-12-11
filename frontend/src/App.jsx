@@ -60,6 +60,8 @@ function App() {
 
     setIsLoading(true);
     setError(null);
+    // Old results must not stay under a new search's error or look like its answer.
+    setResults([]);
 
     try {
       const data = await uploadFile(selectedFile);
@@ -77,6 +79,8 @@ function App() {
 
     setIsLoading(true);
     setError(null);
+    // Old results must not stay under a new search's error or look like its answer.
+    setResults([]);
 
     try {
       const data = await parseText(inputText);
@@ -130,7 +134,9 @@ function App() {
                 <ResultCard key={index} item={item} coefficients={coefficients} exchangeRate={exchangeRate} />
               ))
             ) : (
-              <div className="empty-state">No results to display. Upload a file and start searching.</div>
+              <div className="empty-state">
+                {isLoading ? 'Searching...' : 'No results to display. Upload a file and start searching.'}
+              </div>
             )}
           </div>
         </section>
