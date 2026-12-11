@@ -303,6 +303,77 @@ describe('App', () => {
     expect(screen.queryByText(/Coefficients not saved/)).not.toBeInTheDocument();
   });
 
+  describe('only one coefficient save runs at a time', () => {
+    const savesSent = (fetchMock) =>
+      fetchMock.mock.calls.filter(([url, opts]) => url.endsWith('/api/coefficients') && opts?.method === 'POST').length;
+
+    it('shows "Saving..." and blocks the button until the server answers', async () => {
+      let answerSave;
+      const fetchMock = mockBackend({
+        'POST /api/coefficients': () => new Promise((resolve) => {
+          answerSave = () => resolve(new Response(JSON.stringify({ message: 'ok' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          }));
+        })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await waitFor(() => expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.2));
+
+      await user.click(screen.getByRole('button', { name: 'Save Rates' }));
+
+      const saving = screen.getByRole('button', { name: 'Saving...' });
+      expect(saving).toBeDisabled();
+      await user.click(saving);
+      expect(savesSent(fetchMock)).toBe(1);
+
+      answerSave();
+
+      const saveButton = await screen.findByRole('button', { name: 'Save Rates' });
+      expect(saveButton).toBeEnabled();
+      // Once the save is answered, the next one can be sent.
+      await user.click(saveButton);
+      expect(savesSent(fetchMock)).toBe(2);
+    });
+
+    it('sends one save for a double click while the server is still answering', async () => {
+      let answerSave;
+      const fetchMock = mockBackend({
+        'POST /api/coefficients': () => new Promise((resolve) => {
+          answerSave = () => resolve(new Response(JSON.stringify({ message: 'ok' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          }));
+        })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await waitFor(() => expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.2));
+
+      await user.dblClick(screen.getByRole('button', { name: 'Save Rates' }));
+      expect(savesSent(fetchMock)).toBe(1);
+
+      answerSave();
+      await screen.findByRole('button', { name: 'Save Rates' });
+      expect(savesSent(fetchMock)).toBe(1);
+    });
+
+    it('unblocks the button after a failed save', async () => {
+      mockBackend({
+        'POST /api/coefficients': () => jsonResponse({ message: 'Failed to update coefficients' }, 500)
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await waitFor(() => expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.2));
+
+      await user.click(screen.getByRole('button', { name: 'Save Rates' }));
+
+      expect(await screen.findByText('Coefficients not saved: Failed to update coefficients')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save Rates' })).toBeEnabled();
+    });
+  });
+
   describe('the coefficients loaded at start-up arrive late (slow backend)', () => {
     /** A GET /api/coefficients that only answers when `answer()` is called. */
     const lateCoefficients = () => {

@@ -18,6 +18,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [coeffError, setCoeffError] = useState(null);
+  const [isSavingCoefficients, setIsSavingCoefficients] = useState(false);
   const [coefficients, setCoefficients] = useState({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
   const [exchangeRate, setExchangeRate] = useState(null);
   // Set once the manager has saved coefficients. The start-up load can arrive
@@ -38,8 +39,11 @@ function App() {
 
   // Prices only use coefficients the server accepted. If saving fails, the inputs
   // go back to the saved values (a new object makes ControlBar reset them).
+  // Only one save at a time (the button is disabled meanwhile), so answers to
+  // overlapping saves can't arrive out of order and show the wrong result.
   const handleCoefficientsChange = async (newCoeffs) => {
     setCoeffError(null);
+    setIsSavingCoefficients(true);
     try {
       await saveCoefficients(newCoeffs);
       coefficientsSaved.current = true;
@@ -48,6 +52,8 @@ function App() {
       console.error("Failed to save coefficients:", err);
       setCoefficients((saved) => ({ ...saved }));
       setCoeffError(`Coefficients not saved: ${err.message}`);
+    } finally {
+      setIsSavingCoefficients(false);
     }
   };
 
@@ -121,6 +127,7 @@ function App() {
           isLoading={isLoading}
           coefficients={coefficients}
           onCoefficientsChange={handleCoefficientsChange}
+          isSavingCoefficients={isSavingCoefficients}
           onFileChange={handleFileChange}
           onTextChange={handleTextChange}
           onSearch={handleSearch}

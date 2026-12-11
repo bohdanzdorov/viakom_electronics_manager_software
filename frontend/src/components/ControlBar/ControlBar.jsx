@@ -9,6 +9,7 @@ const ControlBar = ({
   isLoading,
   coefficients,
   onCoefficientsChange,
+  isSavingCoefficients,
   onFileChange,
   onTextChange,
   onSearch,
@@ -55,7 +56,9 @@ const ControlBar = ({
             <span>DigiKey:</span>
             <input type="number" step="0.1" min="1" max="10" value={localCoeffs.digikey} onChange={(e) => handleCoeffChange(e, 'digikey')} style={{ width: '60px', padding: '0.25rem' }} />
           </label>
-          <button className="btn btn-outline" onClick={handleSaveCoeffs} style={{ padding: '0.3rem 0.8rem', fontSize: '0.8rem' }}>Save Rates</button>
+          <button className="btn btn-outline" onClick={handleSaveCoeffs} disabled={isSavingCoefficients} style={{ padding: '0.3rem 0.8rem', fontSize: '0.8rem' }}>
+            {isSavingCoefficients ? 'Saving...' : 'Save Rates'}
+          </button>
         </div>
       </div>
 
