@@ -303,6 +303,74 @@ describe('App', () => {
     expect(screen.queryByText(/Coefficients not saved/)).not.toBeInTheDocument();
   });
 
+  describe('the coefficients loaded at start-up arrive late (slow backend)', () => {
+    /** A GET /api/coefficients that only answers when `answer()` is called. */
+    const lateCoefficients = () => {
+      const late = {};
+      late.handler = () => new Promise((resolve) => {
+        late.answer = () => resolve(new Response(JSON.stringify({ mouser: 1.2, tme: 1.3, digikey: 1.5 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        }));
+      });
+      return late;
+    };
+
+    const setMouser = async (user, value) => {
+      const mouserInput = screen.getByLabelText(/Mouser/i);
+      await user.clear(mouserInput);
+      await user.type(mouserInput, value);
+      await user.click(screen.getByRole('button', { name: /Save Rates/i }));
+    };
+
+    it('do not replace coefficients the manager already saved', async () => {
+      const late = lateCoefficients();
+      mockBackend({
+        'GET /api/coefficients': late.handler,
+        'POST /api/coefficients': () => jsonResponse({ message: 'ok' }),
+        'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT)
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      // Still loading: the inputs show the built-in defaults.
+      expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.5);
+
+      await setMouser(user, '1.8');
+      await waitFor(() => expect(late.answer).toBeDefined());
+      late.answer();
+
+      // Give the late answer time to arrive, then check nothing was replaced.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.8);
+      expect(screen.getByLabelText(/TME/i)).toHaveValue(1.5);
+
+      // Prices use the saved 1.8: $0.50 x 1.8 = $0.90.
+      await user.type(textArea(), 'BSS138 5');
+      await user.click(textSearchButton());
+      const rows = (await screen.findAllByRole('row')).slice(1);
+      expect(within(rows[0]).getByText('$0.9000')).toBeInTheDocument();
+    });
+
+    it('are still used when the save before them failed', async () => {
+      const late = lateCoefficients();
+      mockBackend({
+        'GET /api/coefficients': late.handler,
+        'POST /api/coefficients': () => jsonResponse({ message: 'Failed to update coefficients' }, 500)
+      });
+      const user = userEvent.setup();
+      render(<App />);
+
+      await setMouser(user, '1.8');
+      expect(await screen.findByText('Coefficients not saved: Failed to update coefficients')).toBeInTheDocument();
+
+      late.answer();
+
+      // Nothing was saved, so the server's values are the right ones to show.
+      await waitFor(() => expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.2));
+      expect(screen.getByLabelText(/TME/i)).toHaveValue(1.3);
+    });
+  });
+
   it('shows why a coefficient was rejected and puts the saved value back', async () => {
     mockBackend({
       'POST /api/coefficients': () =>

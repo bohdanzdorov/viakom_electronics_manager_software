@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Header from './components/Header/Header';
 import ControlBar from './components/ControlBar/ControlBar';
 import ResultCard from './components/ResultCard/ResultCard';
@@ -20,10 +20,15 @@ function App() {
   const [coeffError, setCoeffError] = useState(null);
   const [coefficients, setCoefficients] = useState({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
   const [exchangeRate, setExchangeRate] = useState(null);
+  // Set once the manager has saved coefficients. The start-up load can arrive
+  // after that (slow backend start) and must not replace the saved values.
+  const coefficientsSaved = useRef(false);
 
   useEffect(() => {
     fetchCoefficients()
-      .then(setCoefficients)
+      .then((loaded) => {
+        if (!coefficientsSaved.current) setCoefficients(loaded);
+      })
       .catch((err) => console.error("Failed to fetch initial coefficients:", err));
 
     fetchExchangeRate()
@@ -37,6 +42,7 @@ function App() {
     setCoeffError(null);
     try {
       await saveCoefficients(newCoeffs);
+      coefficientsSaved.current = true;
       setCoefficients(newCoeffs);
     } catch (err) {
       console.error("Failed to save coefficients:", err);
