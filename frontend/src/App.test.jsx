@@ -260,6 +260,57 @@ describe('App', () => {
     expect(supplierNames).toEqual(['Mouser', 'DigiKey', 'TME.eu']);
   });
 
+  describe('warnings from the backend', () => {
+    const QTY_WARNING = 'Row 5: "1,000" can be read as 1 or 1000 (the file\'s decimal mark is unclear); using 1';
+    const card = (name) => screen.getByRole('heading', { name }).closest('.component-result-card');
+
+    const searchReturning = async (components) => {
+      mockBackend({
+        'POST /api/components/parse-text': () => jsonResponse({ ...SEARCH_RESULT, count: components.length, components })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(textArea(), 'BSS138');
+      await user.click(textSearchButton());
+      await screen.findAllByRole('heading', { level: 3 });
+    };
+
+    it('are shown as a note on the card of that component only', async () => {
+      const part = SEARCH_RESULT.components[0];
+      await searchReturning([
+        { ...part, name: 'AO3401A', requestedQuantity: 1, warnings: [QTY_WARNING] },
+        { ...part, name: 'BSS138', requestedQuantity: 5 }
+      ]);
+
+      const note = within(card(/AO3401A - 1/)).getByRole('note');
+      expect(note).toHaveTextContent('⚠ Please check:');
+      expect(within(note).getByText(QTY_WARNING)).toBeInTheDocument();
+      // The note sits above the supplier table, not inside it.
+      expect(within(card(/AO3401A - 1/)).getAllByRole('row')).toHaveLength(4);
+
+      expect(within(card(/BSS138 - 5/)).queryByRole('note')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('note')).toHaveLength(1);
+    });
+
+    it('are all listed when a component has several', async () => {
+      const second = 'Row 5: name looked like a date; check the part number';
+      await searchReturning([{ ...SEARCH_RESULT.components[0], warnings: [QTY_WARNING, second] }]);
+
+      const items = within(screen.getByRole('note')).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual([QTY_WARNING, second]);
+    });
+
+    it('show no note for an empty or missing warnings list', async () => {
+      const part = SEARCH_RESULT.components[0];
+      await searchReturning([
+        { ...part, name: 'AO3401A', warnings: [] },
+        { ...part, name: 'BSS138' }
+      ]);
+
+      expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    });
+  });
+
   it('does not show the warnings list as a supplier', async () => {
     mockBackend({
       'POST /api/components/parse-text': () => jsonResponse({
