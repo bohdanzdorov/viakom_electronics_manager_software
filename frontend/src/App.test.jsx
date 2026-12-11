@@ -238,6 +238,28 @@ describe('App', () => {
     });
   });
 
+  it('shows only Mouser, TME and DigiKey rows, whatever else the result contains', async () => {
+    mockBackend({
+      'POST /api/components/parse-text': () => jsonResponse({
+        ...SEARCH_RESULT,
+        components: [{
+          ...SEARCH_RESULT.components[0],
+          confidence: { mouser: 'green', digikey: 'orange' },
+          farnell: { inStock: '5', price: '$0.10', url: 'https://farnell.example' }
+        }]
+      })
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(textArea(), 'BSS138');
+    await user.click(textSearchButton());
+    await screen.findByRole('heading', { name: /BSS138 - 5/ });
+
+    const supplierNames = screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0].textContent);
+    expect(supplierNames).toEqual(['Mouser', 'DigiKey', 'TME.eu']);
+  });
+
   it('does not show the warnings list as a supplier', async () => {
     mockBackend({
       'POST /api/components/parse-text': () => jsonResponse({
