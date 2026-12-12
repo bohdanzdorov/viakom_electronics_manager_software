@@ -27,7 +27,7 @@ describe('parsePdf', () => {
       { name: 'RC0402FR-0710KL', quantity: 1000 },
       { name: 'Провід МГТФ 0,12', quantity: 1, warnings: ['"0,5" is not a whole number of pieces; using 1'] },
       { name: 'SMBJ5.0A', quantity: 2 },
-      { name: 'BAT54S', quantity: 1, warnings: ['"2 | 500" contains more than one number; using 1'] }
+      { name: 'BAT54S', quantity: 1, warnings: ['quantity is split into separate pieces "2", "500"; using 1'] }
     ]);
   });
 
@@ -43,12 +43,12 @@ describe('parsePdf', () => {
   });
 
   it('flags a quantity drawn as two separate pieces instead of reading one of them', () => {
-    expect(components).toContainEqual(expect.objectContaining({ name: 'BAT54S', quantity: 1, warnings: [expect.stringMatching(/more than one number/)] }));
+    expect(components).toContainEqual(expect.objectContaining({ name: 'BAT54S', quantity: 1, warnings: [expect.stringMatching(/split into separate pieces "2", "500"/)] }));
   });
 
   it('logs the flagged rows', async () => {
     await parsePdf(SPEC_PDF);
-    expect(console.warn.mock.calls.flat().join('\n')).toMatch(/BAT54S: "2 \| 500"/);
+    expect(console.warn.mock.calls.flat().join('\n')).toMatch(/BAT54S: quantity is split into separate pieces "2", "500"/);
   });
 
   it('joins a name stored as several text pieces in the name column', () => {

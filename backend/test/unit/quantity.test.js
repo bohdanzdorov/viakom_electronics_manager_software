@@ -120,7 +120,7 @@ describe('parseQuantities: other values in the column show the decimal mark', ()
  */
 describe('human-typed cells', () => {
   it.each([
-    ['5\n100', /"5 \| 100" contains more than one number/],
+    ['5\n100', /"5 ↵ 100" contains more than one number/],
     ['5\r\n100', /more than one number/],
     ['2\t500', /more than one number/],
     ['1\n000', /more than one number/],
@@ -128,6 +128,23 @@ describe('human-typed cells', () => {
     ['5 шт\n(резерв 100)', /more than one number/]
   ])('%p: values on separate lines/columns are never joined', (input, pattern) => {
     expect(parseQuantity(input)).toEqual(flagged(pattern));
+  });
+
+  // The warning shows the cell the way it looks in the file, so the manager can
+  // find it: a line break as "↵", a tab or other wide gap as "⇥".
+  it.each([
+    ['5\r\n100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['5\n\n100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['5 \n 100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['5\u2028100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['5 шт\n(резерв 100)', '"5 шт ↵ (резерв 100)" contains more than one number; using 1'],
+    ['2\t500', '"2 ⇥ 500" contains more than one number; using 1'],
+    ['2\u3000500', '"2 ⇥ 500" contains more than one number; using 1'],
+    ['1\n-5', '"1 ↵ -5" contains more than one number; using 1'],
+    // A "|" typed in the cell is shown as it is.
+    ['5 | 100', '"5 | 100" contains more than one number; using 1']
+  ])('%p is shown in the warning as it looks in the file', (input, warning) => {
+    expect(parseQuantity(input)).toEqual({ quantity: 1, warning });
   });
 
   it.each([

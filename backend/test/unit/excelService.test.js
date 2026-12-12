@@ -229,7 +229,7 @@ describe('parseExcel', () => {
     const file = await writeTempXlsx([['BSS138', '5\n100']]);
 
     await expect(parseExcel(file)).resolves.toEqual([
-      { name: 'BSS138', quantity: 1, warnings: ['Row 2: "5 | 100" contains more than one number; using 1'] }
+      { name: 'BSS138', quantity: 1, warnings: ['Row 2: "5 ↵ 100" contains more than one number; using 1'] }
     ]);
   });
 

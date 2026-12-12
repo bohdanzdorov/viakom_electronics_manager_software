@@ -215,7 +215,7 @@ describe('POST /api/components/upload', () => {
     // Warnings about unclear quantities reach the API response.
     expect(res.body.components.find((c) => c.name === 'BAT54S')).toMatchObject({
       requestedQuantity: 1,
-      warnings: [expect.stringMatching(/more than one number/)]
+      warnings: ['quantity is split into separate pieces "2", "500"; using 1']
     });
     expect(res.body.components[0]).toMatchObject({ name: '100nF 50V 0603 X7R', requestedQuantity: 4 });
   });

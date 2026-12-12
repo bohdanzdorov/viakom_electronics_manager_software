@@ -25,9 +25,11 @@ const FALLBACK_QUANTITY = 1;
 const TOKEN = /\d+(?:[ .,]\d+)*/g;
 // Spaces that can separate thousands ("1 000", incl. non-breaking/thin spaces).
 const GROUP_SPACES = /[\u00A0\u202F\u2007\u2009]/g;
-// Any other whitespace (line breaks, tabs...) separates two values: "5" and "100"
-// on two lines of one cell are not 5100.
-const LINE_BREAKS = /[^\S \u00A0\u202F\u2007\u2009]+/g;
+// Any other whitespace separates two values: "5" and "100" on two lines of one
+// cell are not 5100. In warnings, line breaks are shown as "↵" and tabs or other
+// wide gaps as "⇥", so the manager sees the cell as it looks in the file.
+const LINE_BREAKS = /\s*[\n\r\v\f\u0085\u2028\u2029]\s*/g;
+const OTHER_GAPS = /[^\S \u00A0\u202F\u2007\u2009]+/g;
 
 // [thousands separator, decimal mark]
 const CONVENTIONS = [
@@ -74,7 +76,10 @@ const fallback = (reason) => result(FALLBACK_QUANTITY, `${reason}; using ${FALLB
 
 /** Splits a raw cell into its single number token, or explains why it can't. */
 const tokenize = (input) => {
-    const text = String(input).replace(LINE_BREAKS, ' | ').replace(GROUP_SPACES, ' ').trim();
+    const text = String(input).trim()
+        .replace(LINE_BREAKS, ' ↵ ')
+        .replace(OTHER_GAPS, ' ⇥ ')
+        .replace(GROUP_SPACES, ' ');
     const tokens = [...text.matchAll(TOKEN)];
 
     if (tokens.length === 0) return { problem: 'no quantity given' };
