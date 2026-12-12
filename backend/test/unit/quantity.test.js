@@ -136,6 +136,8 @@ describe('human-typed cells', () => {
     ['5\r\n100', '"5 ↵ 100" contains more than one number; using 1'],
     ['5\n\n100', '"5 ↵ 100" contains more than one number; using 1'],
     ['5 \n 100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['5\n \t\n100', '"5 ↵ 100" contains more than one number; using 1'],
+    ['\n\n5\n\n100\n\n', '"5 ↵ 100" contains more than one number; using 1'],
     ['5\u2028100', '"5 ↵ 100" contains more than one number; using 1'],
     ['5 шт\n(резерв 100)', '"5 шт ↵ (резерв 100)" contains more than one number; using 1'],
     ['2\t500', '"2 ⇥ 500" contains more than one number; using 1'],
@@ -154,6 +156,23 @@ describe('human-typed cells', () => {
     ['1\u2009000', 1000]
   ])('%p -> %p (whitespace around one number is fine)', (input, expected) => {
     expect(parseQuantity(input)).toEqual(ok(expected));
+  });
+
+  // Cells come from uploaded files, so a crafted cell must not stall the server.
+  // A quadratic pattern took 2-3 s for each of these; a linear one takes ~1 ms.
+  it('reads cells with very long runs of whitespace quickly', () => {
+    const run = 30000;
+    const cells = [
+      '1' + ' '.repeat(run) + '2',
+      '1' + '\t'.repeat(run) + '2',
+      '1' + ' \t'.repeat(run / 2) + '\n2',
+      '1' + '\n '.repeat(run / 2) + '2',
+      '1' + '\u00A0'.repeat(run) + '2'
+    ];
+    const start = Date.now();
+    const results = cells.map(parseQuantity);
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(results.every((r) => r.quantity === 1 && r.warning)).toBe(true);
   });
 
   // Two numbers with any separator that isn't a thousands space must never be read
