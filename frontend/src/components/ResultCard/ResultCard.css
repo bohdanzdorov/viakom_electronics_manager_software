@@ -34,3 +34,20 @@
   border-radius: 12px;
   font-weight: 600;
 }
+
+/* Problems with this row (e.g. an unclear quantity replaced with 1) */
+.result-warnings {
+  background: #fff7ed;
+  border-left: 4px solid #f59e0b;
+  border-radius: 4px;
+  color: #9a3412;
+  text-align: left;
+  padding: 0.6rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.result-warnings ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}

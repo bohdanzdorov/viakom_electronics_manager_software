@@ -1,18 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { getProviders, sortProviders, formatProviderName } from './providers';
+import { getProviders, sortProviders } from './providers';
 
 const offer = (inStock, price) => ({ inStock: String(inStock), price, url: 'https://example.com/p' });
 const keys = (providers) => providers.map((p) => p.providerKey);
-
-describe('formatProviderName', () => {
-  it.each([
-    ['tme', 'TME.eu'],
-    ['digikey', 'DigiKey'],
-    ['mouser', 'Mouser']
-  ])('%s -> %s', (key, name) => {
-    expect(formatProviderName(key)).toBe(name);
-  });
-});
 
 describe('getProviders', () => {
   it('returns only supplier objects, not component fields', () => {
@@ -29,6 +19,30 @@ describe('getProviders', () => {
       { providerKey: 'tme', formattedName: 'TME.eu', providerData: item.tme },
       { providerKey: 'digikey', formattedName: 'DigiKey', providerData: {} }
     ]);
+  });
+});
+
+describe('getProviders: only Mouser, TME and DigiKey are suppliers', () => {
+  it('ignores any other object the backend may add (e.g. match confidence)', () => {
+    const item = {
+      name: 'BSS138',
+      requestedQuantity: 5,
+      confidence: { mouser: 'green', tme: 'orange' },
+      farnell: offer(10, '$0.40'),
+      mouser: offer(10, '$0.50')
+    };
+
+    expect(keys(getProviders(item))).toEqual(['mouser']);
+  });
+
+  it('keeps the order Mouser, TME, DigiKey whatever order the response has', () => {
+    const item = { digikey: offer(1, '$1'), name: 'X', tme: offer(1, '$1'), mouser: offer(1, '$1') };
+    expect(keys(getProviders(item))).toEqual(['mouser', 'tme', 'digikey']);
+  });
+
+  it('leaves out a supplier that is missing or has no result object', () => {
+    expect(keys(getProviders({ name: 'X', mouser: offer(1, '$1'), tme: null, digikey: 'N/A' }))).toEqual(['mouser']);
+    expect(getProviders({ name: 'X' })).toEqual([]);
   });
 });
 

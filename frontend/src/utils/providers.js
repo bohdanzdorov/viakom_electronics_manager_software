@@ -1,30 +1,21 @@
 import { parsePrice } from './price';
 
-const NON_PROVIDER_KEYS = ['name', 'requestedQuantity', 'partNumber', 'quantity', 'matchStatus'];
+// The suppliers the backend searches, in display order (before sorting).
+// Only these fields of a result become rows: anything else the backend adds
+// (warnings, future fields such as match confidence) is never shown as a supplier.
+const SUPPLIERS = [
+  { key: 'mouser', name: 'Mouser' },
+  { key: 'tme', name: 'TME.eu' },
+  { key: 'digikey', name: 'DigiKey' }
+];
 
-const PROVIDER_NAMES = {
-  tme: 'TME.eu',
-  digikey: 'DigiKey',
-  tti: 'TTI Europe'
-};
+const isSupplierData = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export const formatProviderName = (providerKey) =>
-  PROVIDER_NAMES[providerKey] || providerKey.charAt(0).toUpperCase() + providerKey.slice(1);
-
-/**
- * Pulls the per-supplier results out of one component result from the API.
- * Suppliers are object fields; lists such as `warnings` (messages about the row,
- * e.g. an unclear quantity) are not suppliers.
- */
+/** Pulls the per-supplier results out of one component result from the API. */
 export const getProviders = (item) =>
-  Object.entries(item)
-    .filter(([key, value]) =>
-      !NON_PROVIDER_KEYS.includes(key) && typeof value === 'object' && value !== null && !Array.isArray(value))
-    .map(([providerKey, providerData]) => ({
-      providerKey,
-      formattedName: formatProviderName(providerKey),
-      providerData
-    }));
+  SUPPLIERS
+    .filter(({ key }) => isSupplierData(item[key]))
+    .map(({ key, name }) => ({ providerKey: key, formattedName: name, providerData: item[key] }));
 
 const isMissing = (d) => !d?.url || d.url === 'N/A' || !d?.price || d.price === 'N/A';
 

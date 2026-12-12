@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Header from './components/Header/Header';
 import ControlBar from './components/ControlBar/ControlBar';
 import ResultCard from './components/ResultCard/ResultCard';
@@ -11,6 +11,9 @@ import {
 } from './api';
 import './App.css';
 
+// Used until the saved coefficients are loaded, or if they can't be.
+const DEFAULT_COEFFICIENT = 1.5;
+
 function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [inputText, setInputText] = useState('');
@@ -18,13 +21,34 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [coeffError, setCoeffError] = useState(null);
-  const [coefficients, setCoefficients] = useState({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
+  // Set when the saved coefficients could not be loaded at start-up, so the
+  // prices use the defaults below. Cleared once the manager saves coefficients.
+  const [coeffLoadError, setCoeffLoadError] = useState(null);
+  const [isSavingCoefficients, setIsSavingCoefficients] = useState(false);
+  const [coefficients, setCoefficients] = useState({
+    mouser: DEFAULT_COEFFICIENT,
+    tme: DEFAULT_COEFFICIENT,
+    digikey: DEFAULT_COEFFICIENT
+  });
   const [exchangeRate, setExchangeRate] = useState(null);
+  // Set once the manager has saved coefficients. The start-up load can arrive
+  // after that (slow backend start) and must not replace the saved values.
+  const coefficientsSaved = useRef(false);
 
   useEffect(() => {
     fetchCoefficients()
-      .then(setCoefficients)
-      .catch((err) => console.error("Failed to fetch initial coefficients:", err));
+      .then((loaded) => {
+        if (!coefficientsSaved.current) setCoefficients(loaded);
+      })
+      .catch((err) => {
+        console.error("Failed to fetch initial coefficients:", err);
+        if (!coefficientsSaved.current) {
+          setCoeffLoadError(
+            `Saved coefficients could not be loaded (${err.message}), so prices use ${DEFAULT_COEFFICIENT} for every supplier. ` +
+            'Reload the page to try again, or enter the rates and press Save Rates.'
+          );
+        }
+      });
 
     fetchExchangeRate()
       .then(setExchangeRate)
@@ -33,15 +57,22 @@ function App() {
 
   // Prices only use coefficients the server accepted. If saving fails, the inputs
   // go back to the saved values (a new object makes ControlBar reset them).
+  // Only one save at a time (the button is disabled meanwhile), so answers to
+  // overlapping saves can't arrive out of order and show the wrong result.
   const handleCoefficientsChange = async (newCoeffs) => {
     setCoeffError(null);
+    setIsSavingCoefficients(true);
     try {
       await saveCoefficients(newCoeffs);
+      coefficientsSaved.current = true;
       setCoefficients(newCoeffs);
+      setCoeffLoadError(null);
     } catch (err) {
       console.error("Failed to save coefficients:", err);
       setCoefficients((saved) => ({ ...saved }));
       setCoeffError(`Coefficients not saved: ${err.message}`);
+    } finally {
+      setIsSavingCoefficients(false);
     }
   };
 
@@ -60,6 +91,8 @@ function App() {
 
     setIsLoading(true);
     setError(null);
+    // Old results must not stay under a new search's error or look like its answer.
+    setResults([]);
 
     try {
       const data = await uploadFile(selectedFile);
@@ -77,6 +110,8 @@ function App() {
 
     setIsLoading(true);
     setError(null);
+    // Old results must not stay under a new search's error or look like its answer.
+    setResults([]);
 
     try {
       const data = await parseText(inputText);
@@ -111,6 +146,7 @@ function App() {
           isLoading={isLoading}
           coefficients={coefficients}
           onCoefficientsChange={handleCoefficientsChange}
+          isSavingCoefficients={isSavingCoefficients}
           onFileChange={handleFileChange}
           onTextChange={handleTextChange}
           onSearch={handleSearch}
@@ -119,6 +155,7 @@ function App() {
           onExportExcel={handleExportExcel}
         />
 
+        {coeffLoadError && <div className="error-message">{coeffLoadError}</div>}
         {coeffError && <div className="error-message">{coeffError}</div>}
         {error && <div className="error-message">{error}</div>}
 
@@ -130,7 +167,9 @@ function App() {
                 <ResultCard key={index} item={item} coefficients={coefficients} exchangeRate={exchangeRate} />
               ))
             ) : (
-              <div className="empty-state">No results to display. Upload a file and start searching.</div>
+              <div className="empty-state">
+                {isLoading ? 'Searching...' : 'No results to display. Upload a file and start searching.'}
+              </div>
             )}
           </div>
         </section>

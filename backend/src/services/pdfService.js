@@ -1,5 +1,12 @@
 const PDFParser = require('pdf2json');
-const { parseQuantities } = require('../utils/quantity');
+const { parseQuantities, FALLBACK_QUANTITY } = require('../utils/quantity');
+
+// A quantity drawn as separate pieces of text ("2" and "500" side by side) could
+// be 2, 500 or 2500, so it is never guessed: the manager is asked to check it.
+const splitQuantity = (pieces) => ({
+    quantity: FALLBACK_QUANTITY,
+    warning: `quantity is split into separate pieces ${pieces.map((p) => `"${p}"`).join(', ')}; using ${FALLBACK_QUANTITY}`
+});
 
 const parsePdf = (filePath) => {
     return new Promise((resolve, reject) => {
@@ -78,8 +85,8 @@ const parsePdf = (filePath) => {
                                 name += (name ? " " : "") + text;
                             } else if (colIndex === qtyColIndex) {
                                 // Pieces without digits ("шт") are ignored. A quantity drawn as
-                                // several pieces ("1" "000") is kept apart with " | " so it is
-                                // flagged as unclear instead of being read as one number.
+                                // several pieces ("1" "000") is flagged below instead of being
+                                // read as one number.
                                 if (/\d/.test(text)) qtyPieces.push(text);
                             }
                         });
@@ -90,16 +97,20 @@ const parsePdf = (filePath) => {
                         // ("не встановлювати" / \u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438)
                         const doNotInstall = name.toLowerCase().includes('\u043D\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438');
                         if (name && qtyPieces.length > 0 && !doNotInstall) {
-                            rows.push({ name, qtyText: qtyPieces.join(' | ') });
+                            rows.push({ name, qtyPieces });
                         }
                     }
                 });
             });
             
-            const quantities = parseQuantities(rows.map((r) => r.qtyText));
+            // Split quantities are left out of parsing (null), so they don't count
+            // when the column's decimal mark is worked out.
+            const quantities = parseQuantities(rows.map((r) => (r.qtyPieces.length === 1 ? r.qtyPieces[0] : null)));
             const components = [];
-            rows.forEach(({ name }, index) => {
-                const { quantity, warning } = quantities[index];
+            rows.forEach(({ name, qtyPieces }, index) => {
+                const { quantity, warning } = qtyPieces.length === 1
+                    ? quantities[index]
+                    : splitQuantity(qtyPieces);
                 if (quantity === 0) return;
                 components.push(warning ? { name, quantity, warnings: [warning] } : { name, quantity });
             });
