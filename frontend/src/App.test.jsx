@@ -58,6 +58,7 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.2));
     expect(screen.getByLabelText(/TME/i)).toHaveValue(1.3);
     expect(screen.getByLabelText(/DigiKey/i)).toHaveValue(1.5);
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
   });
 
   it('shows the empty state before any search', () => {
@@ -444,6 +445,99 @@ describe('App', () => {
 
       expect(await screen.findByText('Coefficients not saved: Failed to update coefficients')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Save Rates' })).toBeEnabled();
+    });
+  });
+
+  describe('the saved coefficients cannot be loaded at start-up', () => {
+    const LOAD_WARNING = 'Saved coefficients could not be loaded (Failed to fetch coefficients), so prices use 1.5 ' +
+      'for every supplier. Reload the page to try again, or enter the rates and press Save Rates.';
+    const loadFails = () => jsonResponse({ message: 'Failed to fetch coefficients' }, 500);
+
+    const saveMouser = async (user, value) => {
+      const mouserInput = screen.getByLabelText(/Mouser/i);
+      await user.clear(mouserInput);
+      await user.type(mouserInput, value);
+      await user.click(screen.getByRole('button', { name: 'Save Rates' }));
+    };
+
+    it('warns the manager that prices use the default 1.5', async () => {
+      mockBackend({
+        'GET /api/coefficients': loadFails,
+        'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT)
+      });
+      const user = userEvent.setup();
+      render(<App />);
+
+      expect(await screen.findByText(LOAD_WARNING)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.5);
+
+      // The warning stays while searching: $0.50 x 1.5 = $0.75.
+      await user.type(textArea(), 'BSS138 5');
+      await user.click(textSearchButton());
+      const rows = (await screen.findAllByRole('row')).slice(1);
+      expect(within(rows[0]).getByText('$0.7500')).toBeInTheDocument();
+      expect(screen.getByText(LOAD_WARNING)).toBeInTheDocument();
+    });
+
+    it('also warns when the backend cannot be reached at all', async () => {
+      mockBackend({ 'GET /api/coefficients': () => Promise.reject(new TypeError('Failed to fetch')) });
+      render(<App />);
+
+      expect(await screen.findByText(/Saved coefficients could not be loaded \(Failed to fetch\)/)).toBeInTheDocument();
+    });
+
+    it('removes the warning once the manager saves coefficients', async () => {
+      mockBackend({
+        'GET /api/coefficients': loadFails,
+        'POST /api/coefficients': () => jsonResponse({ message: 'ok' })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByText(LOAD_WARNING);
+
+      await saveMouser(user, '1.8');
+
+      await waitFor(() => expect(screen.queryByText(LOAD_WARNING)).not.toBeInTheDocument());
+      expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.8);
+    });
+
+    it('keeps the warning when that save fails too', async () => {
+      mockBackend({
+        'GET /api/coefficients': loadFails,
+        'POST /api/coefficients': () => jsonResponse({ message: 'Failed to update coefficients' }, 500)
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByText(LOAD_WARNING);
+
+      await saveMouser(user, '1.8');
+
+      expect(await screen.findByText('Coefficients not saved: Failed to update coefficients')).toBeInTheDocument();
+      expect(screen.getByText(LOAD_WARNING)).toBeInTheDocument();
+    });
+
+    it('does not warn when the load fails after the manager already saved', async () => {
+      let failLoad;
+      mockBackend({
+        'GET /api/coefficients': () => new Promise((resolve) => {
+          failLoad = () => resolve(new Response(JSON.stringify({ message: 'Failed to fetch coefficients' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' }
+          }));
+        }),
+        'POST /api/coefficients': () => jsonResponse({ message: 'ok' })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+
+      await saveMouser(user, '1.8');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save Rates' })).toBeEnabled());
+      failLoad();
+
+      // Give the failed load time to arrive: the saved 1.8 is in use, nothing to warn about.
+      await waitFor(() => expect(console.error).toHaveBeenCalledWith('Failed to fetch initial coefficients:', expect.any(Error)));
+      expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/Mouser/i)).toHaveValue(1.8);
     });
   });
 

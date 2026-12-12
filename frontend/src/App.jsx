@@ -11,6 +11,9 @@ import {
 } from './api';
 import './App.css';
 
+// Used until the saved coefficients are loaded, or if they can't be.
+const DEFAULT_COEFFICIENT = 1.5;
+
 function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [inputText, setInputText] = useState('');
@@ -18,8 +21,15 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [coeffError, setCoeffError] = useState(null);
+  // Set when the saved coefficients could not be loaded at start-up, so the
+  // prices use the defaults below. Cleared once the manager saves coefficients.
+  const [coeffLoadError, setCoeffLoadError] = useState(null);
   const [isSavingCoefficients, setIsSavingCoefficients] = useState(false);
-  const [coefficients, setCoefficients] = useState({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
+  const [coefficients, setCoefficients] = useState({
+    mouser: DEFAULT_COEFFICIENT,
+    tme: DEFAULT_COEFFICIENT,
+    digikey: DEFAULT_COEFFICIENT
+  });
   const [exchangeRate, setExchangeRate] = useState(null);
   // Set once the manager has saved coefficients. The start-up load can arrive
   // after that (slow backend start) and must not replace the saved values.
@@ -30,7 +40,15 @@ function App() {
       .then((loaded) => {
         if (!coefficientsSaved.current) setCoefficients(loaded);
       })
-      .catch((err) => console.error("Failed to fetch initial coefficients:", err));
+      .catch((err) => {
+        console.error("Failed to fetch initial coefficients:", err);
+        if (!coefficientsSaved.current) {
+          setCoeffLoadError(
+            `Saved coefficients could not be loaded (${err.message}), so prices use ${DEFAULT_COEFFICIENT} for every supplier. ` +
+            'Reload the page to try again, or enter the rates and press Save Rates.'
+          );
+        }
+      });
 
     fetchExchangeRate()
       .then(setExchangeRate)
@@ -48,6 +66,7 @@ function App() {
       await saveCoefficients(newCoeffs);
       coefficientsSaved.current = true;
       setCoefficients(newCoeffs);
+      setCoeffLoadError(null);
     } catch (err) {
       console.error("Failed to save coefficients:", err);
       setCoefficients((saved) => ({ ...saved }));
@@ -136,6 +155,7 @@ function App() {
           onExportExcel={handleExportExcel}
         />
 
+        {coeffLoadError && <div className="error-message">{coeffLoadError}</div>}
         {coeffError && <div className="error-message">{coeffError}</div>}
         {error && <div className="error-message">{error}</div>}
 
