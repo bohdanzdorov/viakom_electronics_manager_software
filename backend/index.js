@@ -5,6 +5,7 @@ dotenv.config();
 
 const app = require('./src/app');
 const { fetchRateFromNBU } = require('./src/controllers/exchangeRateController');
+const { describeStorage } = require('./src/services/coefficientStore');
 
 const port = process.env.PORT || 3000;
 
@@ -19,4 +20,5 @@ cron.schedule('0 16 * * *', () => {
 
 app.listen(port, () => {
   console.log('Server is running on port: ' + port);
+  console.log(describeStorage());
 });
