@@ -95,8 +95,10 @@ Then set the values in `backend/.env`:
 | `TME_APP_SECRET` | TME API signing secret |
 | `DIGIKEY_CLIENT_ID` | DigiKey OAuth client ID |
 | `DIGIKEY_CLIENT_SECRET` | DigiKey OAuth client secret |
+| `UPSTASH_REDIS_REST_URL` | Upstash Redis REST URL, where the managers' coefficients are stored |
+| `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST token |
 
-The template also contains legacy or provider-specific fields such as `MOUSER_USERNAME`, `MOUSER_PROJECT_NAME`, and `DIGIKEY_CALLBACK_URL`. Keep credentials out of source control. The backend `.gitignore` excludes `.env` files.
+The template also contains legacy or provider-specific fields such as `MOUSER_USERNAME`, `MOUSER_PROJECT_NAME`, and `DIGIKEY_CALLBACK_URL`. Without the two Upstash settings (e.g. in local development), coefficients are kept in `backend/coefficients.json`, which a hosted server loses whenever it restarts; the server says which storage it uses when it starts. Keep credentials out of source control. The backend `.gitignore` excludes `.env` files.
 
 The frontend reads `VITE_API_URL` at build time. It defaults to `http://localhost:3000` when unset.
 
@@ -162,7 +164,7 @@ All backend endpoints are served from port `3000` by default.
 | `POST` | `/api/components/parse-text` | Accepts JSON such as `{ "text": "..." }`, extracts components with Groq, and searches all configured providers. |
 | `POST` | `/api/components/export` | Reserved for export functionality; currently returns `501`. |
 | `GET` | `/api/coefficients` | Returns the provider coefficients. |
-| `POST` | `/api/coefficients` | Persists updated provider coefficients to `backend/coefficients.json`. |
+| `POST` | `/api/coefficients` | Saves the provider coefficients (1-10 each) to Upstash Redis, or to `backend/coefficients.json` when Upstash is not configured. |
 | `GET` | `/api/exchange-rate` | Returns the cached or freshly fetched USD-to-UAH rate from the NBU. |
 
 Excel input expects the first worksheet to contain a header row, with the component name or MPN in column A and the quantity in column B. PDF input is passed to the PDF parser. Plain text extraction returns normalized component objects with a `name` and positive `quantity`; if no quantity is found, it defaults to `1`.

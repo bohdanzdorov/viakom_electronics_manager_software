@@ -1,8 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-
-// COEFF_FILE lets tests (or deployments) point at a different file.
-const getCoeffFilePath = () => process.env.COEFF_FILE || path.join(__dirname, '../../coefficients.json');
+const { readRaw, writeRaw } = require('../services/coefficientStore');
 
 const SUPPLIERS = ['mouser', 'tme', 'digikey'];
 const MIN_COEFF = 1;
@@ -32,21 +28,29 @@ const validateCoefficients = (body) => {
   return null;
 };
 
-const getCoefficients = (req, res) => {
-  const coeffFilePath = getCoeffFilePath();
+// Used until a manager saves coefficients for the first time.
+const DEFAULT_COEFFICIENTS = { mouser: 1.5, tme: 1.5, digikey: 1.5 };
+
+const getCoefficients = async (req, res) => {
   try {
-    if (!fs.existsSync(coeffFilePath)) {
-      return res.status(200).json({ mouser: 1.5, tme: 1.5, digikey: 1.5 });
+    const stored = await readRaw();
+    if (stored === null) {
+      return res.status(200).json(DEFAULT_COEFFICIENTS);
     }
-    const data = fs.readFileSync(coeffFilePath, 'utf8');
-    res.status(200).json(JSON.parse(data));
+    // Damaged or hand-edited data must not reach the prices.
+    const coefficients = JSON.parse(stored);
+    const problem = validateCoefficients(coefficients);
+    if (problem) {
+      throw new Error(`Stored coefficients are invalid: ${problem}`);
+    }
+    res.status(200).json(coefficients);
   } catch (error) {
     console.error('Error reading coefficients:', error);
     res.status(500).json({ message: 'Failed to read coefficients' });
   }
 };
 
-const updateCoefficients = (req, res) => {
+const updateCoefficients = async (req, res) => {
   try {
     const problem = validateCoefficients(req.body);
     if (problem) {
@@ -54,7 +58,7 @@ const updateCoefficients = (req, res) => {
     }
     // Only the known keys are saved, in a fixed order.
     const newCoeffs = Object.fromEntries(SUPPLIERS.map((supplier) => [supplier, req.body[supplier]]));
-    fs.writeFileSync(getCoeffFilePath(), JSON.stringify(newCoeffs, null, 2), 'utf8');
+    await writeRaw(JSON.stringify(newCoeffs, null, 2));
     res.status(200).json({ message: 'Coefficients updated successfully', coefficients: newCoeffs });
   } catch (error) {
     console.error('Error writing coefficients:', error);

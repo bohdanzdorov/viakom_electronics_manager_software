@@ -81,5 +81,7 @@ jobs:
               {"name": "TME_TOKEN", "valueFrom": "${{ env.SECRET_ARN }}:TME_TOKEN::"},
               {"name": "TME_APP_SECRET", "valueFrom": "${{ env.SECRET_ARN }}:TME_APP_SECRET::"},
               {"name": "DIGIKEY_CLIENT_ID", "valueFrom": "${{ env.SECRET_ARN }}:DIGIKEY_CLIENT_ID::"},
-              {"name": "DIGIKEY_CLIENT_SECRET", "valueFrom": "${{ env.SECRET_ARN }}:DIGIKEY_CLIENT_SECRET::"}
+              {"name": "DIGIKEY_CLIENT_SECRET", "valueFrom": "${{ env.SECRET_ARN }}:DIGIKEY_CLIENT_SECRET::"},
+              {"name": "UPSTASH_REDIS_REST_URL", "valueFrom": "${{ env.SECRET_ARN }}:UPSTASH_REDIS_REST_URL::"},
+              {"name": "UPSTASH_REDIS_REST_TOKEN", "valueFrom": "${{ env.SECRET_ARN }}:UPSTASH_REDIS_REST_TOKEN::"}
             ]
