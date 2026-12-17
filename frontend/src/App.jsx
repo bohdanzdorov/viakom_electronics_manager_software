@@ -18,6 +18,8 @@ function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [inputText, setInputText] = useState('');
   const [results, setResults] = useState([]);
+  // Lines of the pasted text that look like a part but were not searched.
+  const [skippedLines, setSkippedLines] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [coeffError, setCoeffError] = useState(null);
@@ -93,6 +95,7 @@ function App() {
     setError(null);
     // Old results must not stay under a new search's error or look like its answer.
     setResults([]);
+    setSkippedLines([]);
 
     try {
       const data = await uploadFile(selectedFile);
@@ -112,10 +115,12 @@ function App() {
     setError(null);
     // Old results must not stay under a new search's error or look like its answer.
     setResults([]);
+    setSkippedLines([]);
 
     try {
       const data = await parseText(inputText);
       setResults(data.components || []);
+      setSkippedLines(data.skippedLines || []);
     } catch (err) {
       console.error("Search error:", err);
       setError(err.message || "An error occurred while searching");
@@ -161,6 +166,16 @@ function App() {
 
         {/* Results Section */}
         <section className="results-section">
+          {skippedLines.length > 0 && (
+            <div className="result-warnings skipped-lines" role="note">
+              <strong>⚠ These lines were not searched. Check whether they contain parts:</strong>
+              <ul>
+                {skippedLines.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="results-list">
             {results.length > 0 ? (
               results.map((item, index) => (

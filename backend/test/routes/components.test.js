@@ -71,7 +71,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('accepts text of exactly 20,000 characters', async () => {
-    llmReplies('[]');
+    llmReplies('{ "components": [] }');
     const res = await request(app)
       .post('/api/components/parse-text')
       .send({ text: 'x'.repeat(20000) })
@@ -83,7 +83,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('400 when the LLM finds no components', async () => {
-    llmReplies('[]');
+    llmReplies('{ "components": [] }');
 
     const res = await request(app)
       .post('/api/components/parse-text')
@@ -93,20 +93,68 @@ describe('POST /api/components/parse-text', () => {
     expect(res.body.message).toMatch(/Could not extract any components/);
   });
 
-  it('500 when the LLM reply is not JSON, without internal error details', async () => {
+  it('502 when the LLM reply is not JSON twice, without internal error details', async () => {
     llmReplies('Sorry, I cannot help with that.');
+    llmReplies('Sorry, I still cannot help with that.');
 
     const res = await request(app)
       .post('/api/components/parse-text')
       .send({ text: 'Резистор 10k - 5 шт' })
+      .expect(502);
+
+    // Only an explanation for the manager: the JSON parse error stays in the server log.
+    expect(res.body).toEqual({
+      message: 'The AI\'s answer could not be used. Try again; if the list is long, split it into smaller parts.'
+    });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('503 with an explanation when Groq does not accept the key', async () => {
+    mockCreate.mockRejectedValueOnce(Object.assign(new Error('401 Invalid API Key: gsk_secret'), { status: 401 }));
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5' })
+      .expect(503);
+
+    expect(res.body).toEqual({
+      message: 'The AI service did not accept the server\'s key (GROQ_API_KEY), so text can\'t be searched until it is replaced. ' +
+        'Excel and PDF files still work.'
+    });
+  });
+
+  it('500 without details for an unexpected error', async () => {
+    mockCreate.mockResolvedValueOnce(undefined); // a bug, not a failed request
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5' })
       .expect(500);
 
-    // Only the generic message: the JSON parse error stays in the server log.
     expect(res.body).toEqual({ message: 'Internal server error processing text' });
   });
 
+  it('warns about a component without a quantity, and searches it as 1 piece', async () => {
+    llmReplies('{ "components": [{ "name": "TSM102A1", "quantity": null }, { "name": "BSS138", "quantity": 10 }] }');
+    allSuppliersFound('TSM102A1');
+    allSuppliersFound('BSS138');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'TSM102A1\nBSS138 - 10' })
+      .expect(200);
+
+    const [unclear, clear] = res.body.components;
+    expect(unclear).toMatchObject({
+      name: 'TSM102A1', requestedQuantity: 1, warnings: ['No quantity given; using 1']
+    });
+    expect(unclear.mouser.price).toBe('$0.50');
+    expect(clear.requestedQuantity).toBe(10);
+    expect(clear).not.toHaveProperty('warnings');
+  });
+
   it('returns every component with results from all three suppliers', async () => {
-    llmReplies('[{ "name": "5750913-7", "quantity": 3 }, { "name": "TSM102A1", "quantity": 10 }]');
+    llmReplies('{ "components": [{ "name": "5750913-7", "quantity": 3 }, { "name": "TSM102A1", "quantity": 10 }] }');
     allSuppliersFound('5750913-7');
     allSuppliersFound('TSM102A1');
 
@@ -116,6 +164,7 @@ describe('POST /api/components/parse-text', () => {
       .expect(200);
 
     expect(res.body.count).toBe(2);
+    expect(res.body).not.toHaveProperty('skippedLines');
     expect(res.body.components.map((c) => [c.name, c.requestedQuantity])).toEqual([
       ['5750913-7', 3],
       ['TSM102A1', 10]
@@ -132,8 +181,25 @@ describe('POST /api/components/parse-text', () => {
     expect(nock.pendingMocks()).toEqual([]);
   });
 
+  it('warns about an invented part and lists the lines that were skipped', async () => {
+    llmReplies('{ "components": [{ "name": "BSS138", "quantity": 5 }, { "name": "IRF540N", "quantity": 5 }] }');
+    allSuppliersFound('BSS138');
+    allSuppliersFound('IRF540N');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5 шт\nBC847B - 10 шт\nДякую!' })
+      .expect(200);
+
+    const [real, invented] = res.body.components;
+    expect(real).not.toHaveProperty('warnings');
+    expect(invented.warnings).toEqual(['"IRF540N" is not in the text; check the part number']);
+    expect(invented.mouser.price).toBe('$0.50');
+    expect(res.body.skippedLines).toEqual(['BC847B - 10 шт']);
+  });
+
   it('prices the same part separately when it appears twice with different quantities', async () => {
-    llmReplies('[{ "name": "BSS138", "quantity": 5 }, { "name": "BSS138", "quantity": 50 }]');
+    llmReplies('{ "components": [{ "name": "BSS138", "quantity": 5 }, { "name": "BSS138", "quantity": 50 }] }');
     // Same part, so the suppliers answer the same; only the price break differs.
     allSuppliersFound('BSS138');
     allSuppliersFound('BSS138');
@@ -151,7 +217,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('still answers 200 when a part is found nowhere', async () => {
-    llmReplies('[{ "name": "NOPE-123", "quantity": 1 }]');
+    llmReplies('{ "components": [{ "name": "NOPE-123", "quantity": 1 }] }');
     mouserNotFound('NOPE-123');
     tmeNotFound('NOPE-123');
     digikeyNotFound('NOPE-123');
