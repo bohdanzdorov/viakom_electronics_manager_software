@@ -93,8 +93,9 @@ describe('POST /api/components/parse-text', () => {
     expect(res.body.message).toMatch(/Could not extract any components/);
   });
 
-  it('500 when the LLM reply is not JSON, without internal error details', async () => {
+  it('500 when the LLM reply is not JSON twice, without internal error details', async () => {
     llmReplies('Sorry, I cannot help with that.');
+    llmReplies('Sorry, I still cannot help with that.');
 
     const res = await request(app)
       .post('/api/components/parse-text')
@@ -103,6 +104,26 @@ describe('POST /api/components/parse-text', () => {
 
     // Only the generic message: the JSON parse error stays in the server log.
     expect(res.body).toEqual({ message: 'Internal server error processing text' });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns about a component without a quantity, and searches it as 1 piece', async () => {
+    llmReplies('{ "components": [{ "name": "TSM102A1", "quantity": null }, { "name": "BSS138", "quantity": 10 }] }');
+    allSuppliersFound('TSM102A1');
+    allSuppliersFound('BSS138');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'TSM102A1\nBSS138 - 10' })
+      .expect(200);
+
+    const [unclear, clear] = res.body.components;
+    expect(unclear).toMatchObject({
+      name: 'TSM102A1', requestedQuantity: 1, warnings: ['No quantity given; using 1']
+    });
+    expect(unclear.mouser.price).toBe('$0.50');
+    expect(clear.requestedQuantity).toBe(10);
+    expect(clear).not.toHaveProperty('warnings');
   });
 
   it('returns every component with results from all three suppliers', async () => {

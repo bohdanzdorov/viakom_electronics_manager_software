@@ -6,10 +6,7 @@ jest.mock('groq-sdk', () =>
   }))
 );
 
-const {
-  extractComponentsFromText,
-  normalizeExtractedComponents
-} = require('../../src/services/llmService');
+const { extractComponentsFromText } = require('../../src/services/llmService');
 
 const llmReplies = (content) =>
   mockCreate.mockResolvedValueOnce({ choices: [{ message: { content } }] });
@@ -17,54 +14,6 @@ const llmReplies = (content) =>
 // Drop replies queued by a previous test that failed before using them
 // (clearMocks only clears recorded calls, not queued once-values).
 beforeEach(() => mockCreate.mockReset());
-
-describe('normalizeExtractedComponents', () => {
-  const expected = [{ name: 'TSM102A1', quantity: 10 }];
-
-  it.each([
-    ['a plain array', [{ name: 'TSM102A1', quantity: 10 }]],
-    ['{ components: [...] }', { components: [{ name: 'TSM102A1', quantity: 10 }] }],
-    ['{ items: [...] }', { items: [{ name: 'TSM102A1', quantity: 10 }] }],
-    ['{ data: [...] }', { data: [{ name: 'TSM102A1', quantity: 10 }] }],
-    ['a single object', { name: 'TSM102A1', quantity: 10 }]
-  ])('accepts %s', (_label, input) => {
-    expect(normalizeExtractedComponents(input)).toEqual(expected);
-  });
-
-  it.each(['partNumber', 'part_number', 'mpn'])('accepts "%s" as the name field', (field) => {
-    expect(normalizeExtractedComponents([{ [field]: 'TSM102A1', quantity: 10 }])).toEqual(expected);
-  });
-
-  it('turns bare strings into quantity 1', () => {
-    expect(normalizeExtractedComponents(['  5750913-7  ', ''])).toEqual([{ name: '5750913-7', quantity: 1 }]);
-  });
-
-  it('trims names and drops entries without a name', () => {
-    expect(normalizeExtractedComponents([
-      { name: '  DTM06-12S ', quantity: 4 },
-      { name: '   ', quantity: 2 },
-      { quantity: 3 },
-      null,
-      42
-    ])).toEqual([{ name: 'DTM06-12S', quantity: 4 }]);
-  });
-
-  it.each([
-    ['missing', undefined, 1],
-    ['null (none in the text)', null, 1],
-    ['zero', 0, 1],
-    ['negative', -5, 1],
-    ['not a number', 'many', 1],
-    ['a numeric string', '7', 7],
-    ['a decimal', 2.9, 2]
-  ])('quantity %s -> %i', (_label, quantity, expectedQty) => {
-    expect(normalizeExtractedComponents([{ name: 'X', quantity }])).toEqual([{ name: 'X', quantity: expectedQty }]);
-  });
-
-  it.each([[null], [undefined], ['text'], [{ foo: 'bar' }]])('returns [] for unusable input %p', (input) => {
-    expect(normalizeExtractedComponents(input)).toEqual([]);
-  });
-});
 
 describe('extractComponentsFromText', () => {
   const sentRequest = async (text = 'Мікросхема TSM102A1 - 10 шт') => {
@@ -77,6 +26,12 @@ describe('extractComponentsFromText', () => {
   it('asks once, with temperature 0', async () => {
     const request = await sentRequest();
     expect(request.temperature).toBe(0);
+  });
+
+  it('leaves room for a long list: little reasoning and a raised answer limit', async () => {
+    const request = await sentRequest();
+    expect(request.reasoning_effort).toBe('low');
+    expect(request.max_completion_tokens).toBe(6000);
   });
 
   it('sends our rules and the manager\'s text as separate messages', async () => {
@@ -130,25 +85,66 @@ describe('extractComponentsFromText', () => {
     ]);
   });
 
-  it('strips a ```json markdown fence around the reply', async () => {
-    llmReplies('```json\n[{ "name": "TSM102A1", "quantity": 10 }]\n```');
+  it('returns [] without asking again when the text has no components', async () => {
+    llmReplies('{ "components": [] }');
 
-    await expect(extractComponentsFromText('...')).resolves.toEqual([{ name: 'TSM102A1', quantity: 10 }]);
+    await expect(extractComponentsFromText('hello')).resolves.toEqual([]);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['an empty reply', ''],
-    ['invalid JSON', 'Here are your components: TSM102A1'],
-    ['a null reply', null]
-  ])('throws a clear error for %s', async (_label, content) => {
-    llmReplies(content);
+  describe('when the answer cannot be used', () => {
+    const GOOD = '{ "components": [{ "name": "BSS138", "quantity": 5 }] }';
+    const FAILED = 'Failed to parse component text using LLM.';
 
-    await expect(extractComponentsFromText('...')).rejects.toThrow('Failed to parse component text using LLM.');
-  });
+    it('asks once more, tells the model what was wrong, and uses the second answer', async () => {
+      llmReplies('Here are your components: BSS138');
+      llmReplies(GOOD);
 
-  it('throws a clear error when the API call fails', async () => {
-    mockCreate.mockRejectedValueOnce(new Error('429 rate limited'));
+      await expect(extractComponentsFromText('BSS138 - 5')).resolves.toEqual([{ name: 'BSS138', quantity: 5 }]);
 
-    await expect(extractComponentsFromText('...')).rejects.toThrow('Failed to parse component text using LLM.');
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+      const [first, second] = mockCreate.mock.calls.map(([request]) => request);
+      expect(second).toEqual({
+        ...first,
+        messages: [...first.messages, {
+          role: 'system',
+          content: 'Your previous answer could not be used: the answer is not valid JSON. Extract the components again.'
+        }]
+      });
+      expect(first.messages).toHaveLength(2);
+    });
+
+    it('does not ask again when the answer was cut off', async () => {
+      mockCreate.mockResolvedValueOnce({ choices: [{ finish_reason: 'length', message: { content: GOOD } }] });
+      llmReplies(GOOD);
+
+      await expect(extractComponentsFromText('BSS138 - 5')).rejects.toThrow(FAILED);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up after the second unusable answer', async () => {
+      llmReplies('');
+      llmReplies('still not JSON');
+      llmReplies(GOOD);
+
+      await expect(extractComponentsFromText('...')).rejects.toThrow(FAILED);
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not ask again for a list that is too long', async () => {
+      llmReplies(JSON.stringify({ components: Array(201).fill({ name: 'BSS138', quantity: 5 }) }));
+      llmReplies(GOOD);
+
+      await expect(extractComponentsFromText('...')).rejects.toThrow(FAILED);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask again when the request itself fails (the Groq client already did)', async () => {
+      mockCreate.mockRejectedValueOnce(new Error('429 rate limited'));
+      llmReplies(GOOD);
+
+      await expect(extractComponentsFromText('...')).rejects.toThrow(FAILED);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
   });
 });

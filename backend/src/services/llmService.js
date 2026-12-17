@@ -1,56 +1,9 @@
 const Groq = require('groq-sdk');
+const { readLlmAnswer } = require('./llmAnswer');
 
 const groq = new Groq({
     apiKey: process.env.GROQ_API_KEY
 });
-
-const toPositiveIntOrDefault = (value, fallback = 1) => {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-};
-
-const normalizeExtractedComponents = (parsed) => {
-  let rawList = [];
-
-  if (Array.isArray(parsed)) {
-    rawList = parsed;
-  } else if (parsed && typeof parsed === 'object') {
-    if (Array.isArray(parsed.components)) {
-      rawList = parsed.components;
-    } else if (Array.isArray(parsed.items)) {
-      rawList = parsed.items;
-    } else if (Array.isArray(parsed.data)) {
-      rawList = parsed.data;
-    } else if (typeof parsed.name === 'string') {
-      rawList = [parsed];
-    }
-  }
-
-  return rawList
-    .map((item) => {
-      if (typeof item === 'string') {
-        const name = item.trim();
-        return name ? { name, quantity: 1 } : null;
-      }
-
-      if (!item || typeof item !== 'object') {
-        return null;
-      }
-
-      const rawName = item.name || item.partNumber || item.part_number || item.mpn;
-      const name = typeof rawName === 'string' ? rawName.trim() : '';
-
-      if (!name) {
-        return null;
-      }
-
-      return {
-        name,
-        quantity: toPositiveIntOrDefault(item.quantity, 1)
-      };
-    })
-    .filter(Boolean);
-};
 
 // The exact shape the model has to answer in. Groq enforces it (strict mode), which
 // requires every property to be listed in `required` and additionalProperties: false.
@@ -132,39 +85,62 @@ Output JSON:
   ]
 }`;
 
-const extractComponentsFromText = async (userInputText) => {
-    try {
-        const chatCompletion = await groq.chat.completions.create({
-            messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
-                { role: 'user', content: userInputText }
-            ],
-            model: 'openai/gpt-oss-120b',
-            temperature: 0,
-            response_format: RESPONSE_FORMAT
+// Every request counts towards Groq's per-minute and per-day limits: ask again only once.
+const MAX_ATTEMPTS = 2;
+
+// Room for the longest accepted list (200 components take about 3,800 tokens).
+// Groq's default is about 3,000 and would cut such an answer off.
+const MAX_ANSWER_TOKENS = 6000;
+
+const askModel = async (userInputText, previousProblem) => {
+    const messages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: userInputText }
+    ];
+    if (previousProblem) {
+        messages.push({
+            role: 'system',
+            content: `Your previous answer could not be used: ${previousProblem}. Extract the components again.`
         });
+    }
 
-        let jsonString = chatCompletion.choices[0]?.message?.content;
+    const chatCompletion = await groq.chat.completions.create({
+        messages,
+        model: 'openai/gpt-oss-120b',
+        temperature: 0,
+        // Reasoning counts towards the answer's length and Groq's token limits. At
+        // the default level it used up to 3,000 tokens, with no better results.
+        reasoning_effort: 'low',
+        max_completion_tokens: MAX_ANSWER_TOKENS,
+        response_format: RESPONSE_FORMAT
+    });
+    return chatCompletion.choices?.[0];
+};
 
-        if (!jsonString || typeof jsonString !== 'string') {
-          throw new Error('LLM returned an empty response.');
+/**
+ * Extracts [{ name, quantity, warnings? }] from a manager's text.
+ * An answer that can't be used is requested once more. A failed request (no
+ * connection, rate limit...) is not: the Groq client already repeats those.
+ */
+const extractComponentsFromText = async (userInputText) => {
+    let problem;
+    try {
+        for (let attempt = 1; ; attempt++) {
+            const choice = await askModel(userInputText, problem);
+            try {
+                const components = readLlmAnswer(choice);
+                console.log('Parsed Components:', components);
+                return components;
+            } catch (error) {
+                if (!error.retry || attempt === MAX_ATTEMPTS) throw error;
+                problem = error.message;
+                console.warn(`LLM answer rejected (${problem}); asking again.`);
+            }
         }
-        
-        // Safety parsing in case the LLM returned markdown wrapped JSON
-        jsonString = jsonString.trim();
-        if (jsonString.startsWith('```')) {
-          jsonString = jsonString.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-        }
-
-        const parsed = JSON.parse(jsonString);
-        const normalized = normalizeExtractedComponents(parsed);
-        console.log('Parsed Components:', normalized);
-        return normalized;
-
     } catch (error) {
         console.error("LLM Extraction Error:", error);
         throw new Error("Failed to parse component text using LLM.", { cause: error });
     }
 };
 
-module.exports = { extractComponentsFromText, normalizeExtractedComponents };
+module.exports = { extractComponentsFromText };

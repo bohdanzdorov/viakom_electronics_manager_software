@@ -108,27 +108,19 @@ const parseTextAndSearch = async (req, res) => {
         // 1. Extract components from text using LLM
         const components = await extractComponentsFromText(text);
 
-        if (!Array.isArray(components)) {
-            return res.status(400).json({ message: 'Could not extract a valid component list from text.' });
-        }
-
-        const validComponents = components.filter(
-            (component) => component && typeof component.name === 'string' && component.name.trim() !== ''
-        );
-
-        if (validComponents.length === 0) {
+        if (components.length === 0) {
             return res.status(400).json({ message: 'Could not extract any components from the text provided.' });
         }
 
         // 2. Call APIs
         const [mouserResults, tmeResults, digikeyResults] = await Promise.all([
-            searchMouser(validComponents),
-            searchTME(validComponents),
-            searchDigikey(validComponents)
+            searchMouser(components),
+            searchTME(components),
+            searchDigikey(components)
         ]);
 
         // Merge results together
-        const mergedResults = mergeSupplierResults(validComponents, mouserResults, tmeResults, digikeyResults);
+        const mergedResults = mergeSupplierResults(components, mouserResults, tmeResults, digikeyResults);
 
         // 3. Return unified data
         res.status(200).json({
