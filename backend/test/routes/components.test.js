@@ -71,7 +71,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('accepts text of exactly 20,000 characters', async () => {
-    llmReplies('[]');
+    llmReplies('{ "components": [] }');
     const res = await request(app)
       .post('/api/components/parse-text')
       .send({ text: 'x'.repeat(20000) })
@@ -83,7 +83,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('400 when the LLM finds no components', async () => {
-    llmReplies('[]');
+    llmReplies('{ "components": [] }');
 
     const res = await request(app)
       .post('/api/components/parse-text')
@@ -106,7 +106,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('returns every component with results from all three suppliers', async () => {
-    llmReplies('[{ "name": "5750913-7", "quantity": 3 }, { "name": "TSM102A1", "quantity": 10 }]');
+    llmReplies('{ "components": [{ "name": "5750913-7", "quantity": 3 }, { "name": "TSM102A1", "quantity": 10 }] }');
     allSuppliersFound('5750913-7');
     allSuppliersFound('TSM102A1');
 
@@ -133,7 +133,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('prices the same part separately when it appears twice with different quantities', async () => {
-    llmReplies('[{ "name": "BSS138", "quantity": 5 }, { "name": "BSS138", "quantity": 50 }]');
+    llmReplies('{ "components": [{ "name": "BSS138", "quantity": 5 }, { "name": "BSS138", "quantity": 50 }] }');
     // Same part, so the suppliers answer the same; only the price break differs.
     allSuppliersFound('BSS138');
     allSuppliersFound('BSS138');
@@ -151,7 +151,7 @@ describe('POST /api/components/parse-text', () => {
   });
 
   it('still answers 200 when a part is found nowhere', async () => {
-    llmReplies('[{ "name": "NOPE-123", "quantity": 1 }]');
+    llmReplies('{ "components": [{ "name": "NOPE-123", "quantity": 1 }] }');
     mouserNotFound('NOPE-123');
     tmeNotFound('NOPE-123');
     digikeyNotFound('NOPE-123');
