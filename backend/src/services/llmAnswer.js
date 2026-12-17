@@ -5,12 +5,12 @@ const MAX_NAME_LENGTH = 100;
 const MAX_QUANTITY = 1000000;
 const MAX_COMPONENTS = 200;
 
-/** The model's answer can't be used. Asking again may help, unless `retry` is false. */
+/** The model's answer can't be used. Asking again may help, unless the list is `tooLong`. */
 class LlmAnswerError extends Error {
-    constructor(message, { retry = true } = {}) {
+    constructor(message, { tooLong = false } = {}) {
         super(message);
         this.name = 'LlmAnswerError';
-        this.retry = retry;
+        this.tooLong = tooLong;
     }
 }
 
@@ -57,7 +57,7 @@ const checkComponent = (component, position) => {
 const readLlmAnswer = (choice) => {
     // The list is too long for one answer; asking again would cut it off again.
     if (choice?.finish_reason === 'length') {
-        throw new LlmAnswerError('the answer was cut off before its end', { retry: false });
+        throw new LlmAnswerError('the answer was cut off before its end', { tooLong: true });
     }
 
     const content = choice?.message?.content;
@@ -80,7 +80,7 @@ const readLlmAnswer = (choice) => {
     if (components.length > MAX_COMPONENTS) {
         throw new LlmAnswerError(
             `the list has ${components.length} components (maximum ${MAX_COMPONENTS})`,
-            { retry: false }
+            { tooLong: true }
         );
     }
     return components.map((component, index) => checkComponent(component, index + 1));

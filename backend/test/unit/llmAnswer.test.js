@@ -83,17 +83,17 @@ describe('an unusable answer', () => {
     const error = errorOf(choice);
     expect(error).toBeInstanceOf(LlmAnswerError);
     expect(error.message).toBe(message);
-    expect(error.retry).toBe(true);
+    expect(error.tooLong).toBe(false);
   });
 
   it.each([
     ['more than 200 components', reply({ components: Array(201).fill(ok) }),
       'the list has 201 components (maximum 200)'],
     ['an answer that was cut off', reply({ components: [ok] }, 'length'), 'the answer was cut off before its end']
-  ])('is rejected without asking again: %s', (_label, choice, message) => {
+  ])('is rejected as too long, so not worth asking again: %s', (_label, choice, message) => {
     const error = errorOf(choice);
     expect(error).toBeInstanceOf(LlmAnswerError);
     expect(error.message).toBe(message);
-    expect(error.retry).toBe(false);
+    expect(error.tooLong).toBe(true);
   });
 });

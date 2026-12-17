@@ -93,18 +93,45 @@ describe('POST /api/components/parse-text', () => {
     expect(res.body.message).toMatch(/Could not extract any components/);
   });
 
-  it('500 when the LLM reply is not JSON twice, without internal error details', async () => {
+  it('502 when the LLM reply is not JSON twice, without internal error details', async () => {
     llmReplies('Sorry, I cannot help with that.');
     llmReplies('Sorry, I still cannot help with that.');
 
     const res = await request(app)
       .post('/api/components/parse-text')
       .send({ text: 'Резистор 10k - 5 шт' })
+      .expect(502);
+
+    // Only an explanation for the manager: the JSON parse error stays in the server log.
+    expect(res.body).toEqual({
+      message: 'The AI\'s answer could not be used. Try again; if the list is long, split it into smaller parts.'
+    });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('503 with an explanation when Groq does not accept the key', async () => {
+    mockCreate.mockRejectedValueOnce(Object.assign(new Error('401 Invalid API Key: gsk_secret'), { status: 401 }));
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5' })
+      .expect(503);
+
+    expect(res.body).toEqual({
+      message: 'The AI service did not accept the server\'s key (GROQ_API_KEY), so text can\'t be searched until it is replaced. ' +
+        'Excel and PDF files still work.'
+    });
+  });
+
+  it('500 without details for an unexpected error', async () => {
+    mockCreate.mockResolvedValueOnce(undefined); // a bug, not a failed request
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5' })
       .expect(500);
 
-    // Only the generic message: the JSON parse error stays in the server log.
     expect(res.body).toEqual({ message: 'Internal server error processing text' });
-    expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 
   it('warns about a component without a quantity, and searches it as 1 piece', async () => {

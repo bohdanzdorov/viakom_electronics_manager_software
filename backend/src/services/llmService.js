@@ -1,8 +1,15 @@
+const { setTimeout: sleep } = require('node:timers/promises');
 const Groq = require('groq-sdk');
-const { readLlmAnswer } = require('./llmAnswer');
+const { readLlmAnswer, LlmAnswerError } = require('./llmAnswer');
+const { listTooLong, unusableAnswer, requestFailed, retryAfterSeconds } = require('./llmErrors');
 
 const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
+    apiKey: process.env.GROQ_API_KEY,
+    // The longest accepted list takes about 10 seconds.
+    timeout: 30 * 1000,
+    // Groq's client waits as long as a 429 asks for, which is many minutes once the
+    // daily limit is used up. createCompletion() below repeats requests instead.
+    maxRetries: 0
 });
 
 // The exact shape the model has to answer in. Groq enforces it (strict mode), which
@@ -92,6 +99,40 @@ const MAX_ATTEMPTS = 2;
 // Groq's default is about 3,000 and would cut such an answer off.
 const MAX_ANSWER_TOKENS = 6000;
 
+const MAX_REQUEST_RETRIES = 2;
+const MAX_WAIT_SECONDS = 20;
+// No new try after this long, so the manager gets an answer before a proxy gives up (often at 60 s).
+const MAX_TRYING_SECONDS = 30;
+
+/**
+ * Seconds to wait before repeating a failed request, or null if repeating is no use:
+ * the request itself is refused, or the manager would wait too long.
+ */
+const waitBeforeRetry = (error, failures) => {
+    if (error.status === 429) {
+        const seconds = retryAfterSeconds(error) ?? failures;
+        return seconds <= MAX_WAIT_SECONDS ? seconds : null;
+    }
+    // No status: no connection or no answer in time.
+    return error.status === undefined || error.status >= 500 ? failures : null;
+};
+
+/** Sends one request, repeating it after a short wait when that can help. Throws LlmError. */
+const createCompletion = async (request) => {
+    const started = Date.now();
+    for (let failures = 1; ; failures++) {
+        try {
+            return await groq.chat.completions.create(request);
+        } catch (error) {
+            let wait = failures <= MAX_REQUEST_RETRIES ? waitBeforeRetry(error, failures) : null;
+            if (wait !== null && (Date.now() - started) / 1000 + wait > MAX_TRYING_SECONDS) wait = null;
+            if (wait === null) throw requestFailed(error);
+            console.warn(`Groq request failed (${error.message}); repeating it in ${wait} s.`);
+            await sleep(wait * 1000);
+        }
+    }
+};
+
 const askModel = async (userInputText, previousProblem) => {
     const messages = [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -104,7 +145,7 @@ const askModel = async (userInputText, previousProblem) => {
         });
     }
 
-    const chatCompletion = await groq.chat.completions.create({
+    const chatCompletion = await createCompletion({
         messages,
         model: 'openai/gpt-oss-120b',
         temperature: 0,
@@ -118,28 +159,24 @@ const askModel = async (userInputText, previousProblem) => {
 };
 
 /**
- * Extracts [{ name, quantity, warnings? }] from a manager's text.
- * An answer that can't be used is requested once more. A failed request (no
- * connection, rate limit...) is not: the Groq client already repeats those.
+ * Extracts [{ name, quantity, warnings? }] from a manager's text. An answer that
+ * can't be used is requested once more. Throws LlmError with a message for the manager.
  */
 const extractComponentsFromText = async (userInputText) => {
     let problem;
-    try {
-        for (let attempt = 1; ; attempt++) {
-            const choice = await askModel(userInputText, problem);
-            try {
-                const components = readLlmAnswer(choice);
-                console.log('Parsed Components:', components);
-                return components;
-            } catch (error) {
-                if (!error.retry || attempt === MAX_ATTEMPTS) throw error;
-                problem = error.message;
-                console.warn(`LLM answer rejected (${problem}); asking again.`);
-            }
+    for (let attempt = 1; ; attempt++) {
+        const choice = await askModel(userInputText, problem);
+        try {
+            const components = readLlmAnswer(choice);
+            console.log('Parsed Components:', components);
+            return components;
+        } catch (error) {
+            if (!(error instanceof LlmAnswerError)) throw error;
+            if (error.tooLong) throw listTooLong(error);
+            if (attempt === MAX_ATTEMPTS) throw unusableAnswer(error);
+            problem = error.message;
+            console.warn(`LLM answer rejected (${problem}); asking again.`);
         }
-    } catch (error) {
-        console.error("LLM Extraction Error:", error);
-        throw new Error("Failed to parse component text using LLM.", { cause: error });
     }
 };
 

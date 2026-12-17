@@ -4,6 +4,7 @@ const { searchMouser } = require('../services/mouserService');
 const { searchTME } = require('../services/tmeService');
 const { searchDigikey } = require('../services/digikeyService');
 const { extractComponentsFromText } = require('../services/llmService');
+const { LlmError } = require('../services/llmErrors');
 const { checkAgainstText } = require('../services/textCheck');
 const fs = require('fs');
 
@@ -135,6 +136,9 @@ const parseTextAndSearch = async (req, res) => {
         });
     } catch (error) {
         console.error('Error in parseTextAndSearch:', error);
+        if (error instanceof LlmError) {
+            return res.status(error.status).json({ message: error.message });
+        }
         res.status(500).json({ message: 'Internal server error processing text' });
     }
 };
