@@ -137,6 +137,7 @@ describe('POST /api/components/parse-text', () => {
       .expect(200);
 
     expect(res.body.count).toBe(2);
+    expect(res.body).not.toHaveProperty('skippedLines');
     expect(res.body.components.map((c) => [c.name, c.requestedQuantity])).toEqual([
       ['5750913-7', 3],
       ['TSM102A1', 10]
@@ -151,6 +152,23 @@ describe('POST /api/components/parse-text', () => {
     expect(chip.tme.price).toBe('$0.25');
     expect(chip.digikey.price).toBe(0.35);
     expect(nock.pendingMocks()).toEqual([]);
+  });
+
+  it('warns about an invented part and lists the lines that were skipped', async () => {
+    llmReplies('{ "components": [{ "name": "BSS138", "quantity": 5 }, { "name": "IRF540N", "quantity": 5 }] }');
+    allSuppliersFound('BSS138');
+    allSuppliersFound('IRF540N');
+
+    const res = await request(app)
+      .post('/api/components/parse-text')
+      .send({ text: 'BSS138 - 5 шт\nBC847B - 10 шт\nДякую!' })
+      .expect(200);
+
+    const [real, invented] = res.body.components;
+    expect(real).not.toHaveProperty('warnings');
+    expect(invented.warnings).toEqual(['"IRF540N" is not in the text; check the part number']);
+    expect(invented.mouser.price).toBe('$0.50');
+    expect(res.body.skippedLines).toEqual(['BC847B - 10 шт']);
   });
 
   it('prices the same part separately when it appears twice with different quantities', async () => {

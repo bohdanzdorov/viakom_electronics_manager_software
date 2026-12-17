@@ -4,6 +4,7 @@ const { searchMouser } = require('../services/mouserService');
 const { searchTME } = require('../services/tmeService');
 const { searchDigikey } = require('../services/digikeyService');
 const { extractComponentsFromText } = require('../services/llmService');
+const { checkAgainstText } = require('../services/textCheck');
 const fs = require('fs');
 
 /**
@@ -106,11 +107,14 @@ const parseTextAndSearch = async (req, res) => {
         }
 
         // 1. Extract components from text using LLM
-        const components = await extractComponentsFromText(text);
+        const extracted = await extractComponentsFromText(text);
 
-        if (components.length === 0) {
+        if (extracted.length === 0) {
             return res.status(400).json({ message: 'Could not extract any components from the text provided.' });
         }
+
+        // The LLM can invent, shorten or skip things: compare its answer with the text.
+        const { components, skippedLines } = checkAgainstText(extracted, text);
 
         // 2. Call APIs
         const [mouserResults, tmeResults, digikeyResults] = await Promise.all([
@@ -126,7 +130,8 @@ const parseTextAndSearch = async (req, res) => {
         res.status(200).json({
             message: 'Search completed successfully',
             count: mergedResults.length,
-            components: mergedResults
+            components: mergedResults,
+            ...(skippedLines.length > 0 ? { skippedLines } : {})
         });
     } catch (error) {
         console.error('Error in parseTextAndSearch:', error);

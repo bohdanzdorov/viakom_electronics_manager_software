@@ -161,7 +161,7 @@ All backend endpoints are served from port `3000` by default.
 | --- | --- | --- |
 | `GET` | `/api/health` | Returns a basic server health response. |
 | `POST` | `/api/components/upload` | Accepts a multipart form with a `file` field, parses Excel or PDF input, and searches all configured providers. |
-| `POST` | `/api/components/parse-text` | Accepts JSON such as `{ "text": "..." }`, extracts components with Groq, and searches all configured providers. |
+| `POST` | `/api/components/parse-text` | Accepts JSON such as `{ "text": "..." }`, extracts components with Groq, and searches all configured providers. Part numbers or quantities that are not in the text get a warning, and lines that look like a part but were not extracted are listed in `skippedLines`. |
 | `POST` | `/api/components/export` | Reserved for export functionality; currently returns `501`. |
 | `GET` | `/api/coefficients` | Returns the provider coefficients. |
 | `POST` | `/api/coefficients` | Saves the provider coefficients (1-10 each) to Upstash Redis, or to `backend/coefficients.json` when Upstash is not configured. |

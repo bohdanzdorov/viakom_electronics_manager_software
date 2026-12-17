@@ -312,6 +312,72 @@ describe('App', () => {
     });
   });
 
+  describe('lines of the pasted text that were not searched', () => {
+    const NOTE = '⚠ These lines were not searched. Check whether they contain parts:';
+    const SKIPPED = ['Кабель МГТФ 0,35 - 0,5 м', 'BC847B - 10 шт'];
+
+    const searchText = async (user) => {
+      await user.click(textSearchButton());
+      await screen.findByRole('heading', { name: /BSS138 - 5/ });
+    };
+
+    it('are listed above the results', async () => {
+      mockBackend({
+        'POST /api/components/parse-text': () => jsonResponse({ ...SEARCH_RESULT, skippedLines: SKIPPED })
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(textArea(), 'BSS138');
+      await searchText(user);
+
+      const note = screen.getByRole('note');
+      expect(note).toHaveTextContent(NOTE);
+      expect(within(note).getAllByRole('listitem').map((item) => item.textContent)).toEqual(SKIPPED);
+      const heading = screen.getByRole('heading', { name: /BSS138 - 5/ });
+      expect(note.compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    it('show no note when there are none', async () => {
+      mockBackend({ 'POST /api/components/parse-text': () => jsonResponse(SEARCH_RESULT) });
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(textArea(), 'BSS138');
+      await searchText(user);
+
+      expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['text', 'POST /api/components/parse-text'],
+      ['file', 'POST /api/components/upload']
+    ])('disappear when the next %s search starts', async (kind, route) => {
+      let searches = 0;
+      const failed = () => jsonResponse({ message: 'Second search failed' }, 500);
+      mockBackend({
+        [route]: failed,
+        'POST /api/components/parse-text': () => {
+          searches += 1;
+          return searches === 1 ? jsonResponse({ ...SEARCH_RESULT, skippedLines: SKIPPED }) : failed();
+        }
+      });
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(textArea(), 'BSS138');
+      await searchText(user);
+      expect(screen.getByRole('note')).toBeInTheDocument();
+
+      if (kind === 'file') {
+        await user.upload(document.querySelector('input[type="file"]'), new File(['x'], 'list.xlsx'));
+        await user.click(screen.getByRole('button', { name: /Search File/i }));
+      } else {
+        await user.click(textSearchButton());
+      }
+
+      expect(await screen.findByText('Second search failed')).toBeInTheDocument();
+      expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    });
+  });
+
   it('does not show the warnings list as a supplier', async () => {
     mockBackend({
       'POST /api/components/parse-text': () => jsonResponse({
